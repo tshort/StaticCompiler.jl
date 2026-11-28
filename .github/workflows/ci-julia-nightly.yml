@@ -19,6 +19,7 @@ jobs:
       matrix:
         version:
           - 'nightly'
+          - 'pre'
         os:
           - ubuntu-latest
         arch:

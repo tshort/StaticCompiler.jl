@@ -387,16 +387,39 @@ function generate_shlib(funcs::Union{Array,Tuple}, path::String=tempname(), file
 end
 
 # (`llvm_postprocess` is accepted and ignored by the three `static_code_*` functions: wrappers, like StaticRuntime's, pass the same keywords to all of the functions that they wrap)
+"""
+```julia
+static_code_llvm(f, types; target::StaticTarget=StaticTarget(), kwargs...)
+```
+Print the LLVM IR that `f` compiles to for the argument types `types`, as the compiler makes it for the
+`target`: what [`compile_executable`](@ref) and [`compile_shlib`](@ref) would write, before linking
+(with the method overlays of this package, and without the code of libraries that the function calls).
+"""
 function static_code_llvm(@nospecialize(func), @nospecialize(types); target::StaticTarget=StaticTarget(), llvm_postprocess=nothing, kwargs...)
     job = static_job(func, types; target, kwargs...)
     GPUCompiler.code_llvm(stdout, job; libraries=false)
 end
 
+"""
+```julia
+static_code_typed(f, types; target::StaticTarget=StaticTarget(), kwargs...)
+```
+The typed Julia code of `f` for the argument types `types`, as `code_typed` of Julia gives it, but as the
+compiler for the `target` sees it, with the method overlays of this package: a vector of
+`CodeInfo => return type` pairs.
+"""
 function static_code_typed(@nospecialize(func), @nospecialize(types); target::StaticTarget=StaticTarget(), llvm_postprocess=nothing, kwargs...)
     job = static_job(func, types; target, kwargs...)
     GPUCompiler.code_typed(job)
 end
 
+"""
+```julia
+static_code_native(f, tt, fname=fix_name(f); target::StaticTarget=StaticTarget(), kwargs...)
+```
+Print the assembly that `f` compiles to for the argument types `tt` for the `target`, as the code
+generator of LLVM makes it.
+"""
 function static_code_native(@nospecialize(f), @nospecialize(tt), fname=fix_name(f); target::StaticTarget=StaticTarget(), llvm_postprocess=nothing, kwargs...)
     job = static_job(f, tt; name=fname, target, kwargs...)
     GPUCompiler.code_native(stdout, job; libraries=false)

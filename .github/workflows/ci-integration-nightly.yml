@@ -19,9 +19,9 @@ jobs:
       matrix:
         version:
           - 'nightly'
+          - 'pre'
         os:
           - ubuntu-latest
-          - macOS-latest
         arch:
           - x64
         group:

@@ -20,6 +20,12 @@ macro device_override(ex)
     return esc(code)
 end
 
+"""
+    @print_and_throw message
+
+Print `message` (a C string, `c"..."`) and stop the program with exit status 1: what the replacements of
+the methods that throw (see [`@device_override`](@ref)) do where a program has no exception to throw.
+"""
 macro print_and_throw(err)
     quote
         println($err)

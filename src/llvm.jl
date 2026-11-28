@@ -55,10 +55,14 @@ data_warnings(inst, frames) = for frame ∈ frames
           inlined = inlined)
 end
 
-# The IR of a target that is retargeted (`is_retargeted(target)`) gets the triple of the target, 
-# no data layout (the code generator that makes the object has the target's), 
-# and no attributes that name the host's CPU and features. 
-# IR that has intrinsics of the host's architecture is refused.
+"""
+    retarget!(mod::LLVM.Module, target::StaticTarget)
+
+Make the IR of a target that is retargeted (`is_retargeted(target)`: code that was made for the host's machine, for
+another) the IR of that target: it gets the triple of the target, no data layout (the code generator that makes
+the object has the target's), and no attributes that name the host's CPU and features. IR that has intrinsics of
+the host's architecture is refused.
+"""
 function retarget!(mod::LLVM.Module, target::StaticTarget)
     is_retargeted(target) || return mod
     triple = target_triple(target)
