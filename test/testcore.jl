@@ -473,3 +473,31 @@ end
         @test endswith(lib, ".dylib") && occursin("shared library arm64", read(`file $lib`, String))
     end
 end
+
+@testset "Hooks of a package that makes programs by compile_executable: the same for every toolchain" begin
+    # `main_prologue` is what `main` does first, and `llvm_finalize` is called on the whole module: the program that a C compiler driver links has them as one that `lld` links does (the object has the `main`, and not a wrapper in C)
+    prologue(builder, mod) = begin
+        i32 = LLVM.IntType(32)
+        exit_function = haskey(LLVM.functions(mod), "exit") ? LLVM.functions(mod)["exit"] : LLVM.Function(mod, "exit", LLVM.FunctionType(LLVM.VoidType(), [i32]))
+        LLVM.call!(builder, LLVM.function_type(exit_function), exit_function, LLVM.Value[LLVM.ConstantInt(i32, 3)])
+    end
+    hook_main(argc::Int, argv::Ptr{Ptr{UInt8}}) = 0
+    finalized = Ref(0)
+    for ir in (false, true)
+        exe = compile_executable(hook_main, (Int, Ptr{Ptr{UInt8}}), mktempdir(), "hook_main"; main_prologue = prologue, llvm_finalize = mod -> (finalized[] += 1), llvm_to_clang = ir)
+        @test run(ignorestatus(`$exe`)).exitcode == 3
+    end
+    @test finalized[] == 2
+    # (and without a prologue the program is what it was: the entry point's value is its status)
+    exe = compile_executable(hook_main, (Int, Ptr{Ptr{UInt8}}), mktempdir(), "hook_main"; filename = "hook_main2")
+    @test run(ignorestatus(`$exe`)).exitcode == 0
+    # objects in `cflags` are linked with the program
+    dir = mktempdir()
+    extra_c = joinpath(dir, "extra.c")
+    write(extra_c, "int static_compiler_extra(void) { return 7; }\n")
+    extra_o = joinpath(dir, "extra.o")
+    run(`$(StaticCompiler.clang()) -c $extra_c -o $extra_o`)
+    extra_main(argc::Int, argv::Ptr{Ptr{UInt8}}) = ccall("extern static_compiler_extra", llvmcall, Int32, ()) % Int
+    exe = compile_executable(extra_main, (Int, Ptr{Ptr{UInt8}}), mktempdir(), "extra_main"; cflags = `$extra_o`, llvm_to_clang = false)
+    @test run(ignorestatus(`$exe`)).exitcode == 7
+end
