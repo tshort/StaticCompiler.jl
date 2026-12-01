@@ -1,0 +1,32 @@
+name: Documentation
+on:
+  push:
+    branches:
+      - master
+    tags: '*'
+    paths-ignore:
+      - '.github/workflows/cross-matrix.yml'
+  pull_request:
+    branches:
+      - master
+jobs:
+  docs:
+    name: Build and deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v2
+      - name: Install dependencies
+        run: julia --project=docs -e 'using Pkg; Pkg.instantiate()'
+      - name: Build and deploy
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCUMENTER_KEY: ${{ secrets.DOCUMENTER_KEY }}
+        run: julia --project=docs --color=yes docs/make.jl

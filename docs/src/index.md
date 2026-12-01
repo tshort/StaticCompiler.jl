@@ -1,0 +1,130 @@
+# StaticCompiler
+
+[![CI](https://github.com/tshort/StaticCompiler.jl/actions/workflows/ci.yml/badge.svg)](https://github.com/tshort/StaticCompiler.jl/actions/workflows/ci.yml)
+[![CI (Integration)](https://github.com/tshort/StaticCompiler.jl/actions/workflows/ci-integration.yml/badge.svg)](https://github.com/tshort/StaticCompiler.jl/actions/workflows/ci-integration.yml)
+[![CI (Julia nightly)](https://github.com/tshort/StaticCompiler.jl/workflows/CI%20(Julia%20nightly)/badge.svg)](https://github.com/tshort/StaticCompiler.jl/actions/workflows/ci-julia-nightly.yml)
+[![CI (Integration nightly)](https://github.com/tshort/StaticCompiler.jl/actions/workflows/ci-integration-nightly.yml/badge.svg)](https://github.com/tshort/StaticCompiler.jl/actions/workflows/ci-integration-nightly.yml)
+[![Coverage](https://codecov.io/gh/tshort/StaticCompiler.jl/branch/master/graph/badge.svg)](https://codecov.io/gh/tshort/StaticCompiler.jl)
+
+This is an experimental package to compile Julia code to standalone libraries. A system image is not needed.
+
+## Installation and Usage
+Installation is the same as any other registered Julia package
+```julia
+using Pkg
+Pkg.add("StaticCompiler")
+```
+
+## Approach
+
+This package uses the [GPUCompiler package](https://github.com/JuliaGPU/GPUCompiler.jl) to generate code.
+
+### Standalone compilation
+StaticCompiler.jl provides the functions `compile_executable` and `compile_shlib` for compiling a Julia function to a native executable or shared library for use from outside of Julia:
+```julia
+julia> using StaticCompiler, StaticTools
+
+julia> hello() = println(c"Hello, world!")
+hello (generic function with 1 method)
+
+julia> compile_executable(hello, (), "./")
+"/Users/user/hello"
+
+shell> ls -alh hello
+-rwxrwxr-x. 1 user user 8.4K Oct 20 20:36 hello
+
+shell> ./hello
+Hello, world!
+```
+This approach comes with substantial limitations compared to regular julia code, as you cannot rely on julia's runtime, `libjulia` (see, e.g., [StaticTools.jl](https://github.com/brenhinkeller/StaticTools.jl) for some ways to work around these limitations).
+
+The low-level function `StaticCompiler.generate_obj` (not exported) generates object files. This can be used for more control of compilation. This can be used for example, to cross-compile to other targets.
+
+### Method overlays
+
+Sometimes, a julia function you want to statically compile will do things (such as throwing errors) that aren't supported natively by StaticCompiler. One tool provided for working around this is the `@device_override` macro which lets you swap out a method, but only inside of a StaticCompiler.jl compilation context. For example:
+
+```julia
+julia> using Libdl, StaticCompiler
+
+julia> f(x) = g(x) + 1;
+
+julia> g(x) = 2x
+
+julia> @device_override g(x::Int) = x - 10
+
+julia> f(1) # Gives the expected answer in regular julia
+3
+
+julia> dlopen(compile_shlib(f, (Int,), "./")) do lib
+           fptr = dlsym(lib, "f")
+           # Now use the compiled version where g(x) = 2x is replaced with g(x) = x - 10
+           @ccall $fptr(1::Int)::Int 
+       end
+-8
+```
+Typically, errors should be overrided and replaced with `@print_and_throw`, which is StaticCompiler friendly, i.e.
+we define overrides such as
+``` julia
+@device_override @noinline Base.Math.throw_complex_domainerror(f::Symbol, x) =
+    @print_and_throw c"This operation requires a complex input to return a complex result"
+```
+
+If for some reason, you wish to use a different method table (defined with `Base.Experimental.@MethodTable` and `Base.Experimental.@overlay`) than the default one provided by StaticCompiler.jl, you can provide it to `compile_executable` and `compile_shlib` via a keyword argument `method_table`.
+
+`StaticCompiler.empty_table` is available as a method table with no overrides at all, if you do not wish to use StaticCompiler's `@device_override`s.Your own overrides can be added to a table of your own, or to this one, with `Base.Experimental.@overlay(StaticCompiler.empty_table, ...)`.
+
+### Cross-compilation
+
+`compile_executable` and `compile_shlib` accept a `target`, so a program can be made on one system for another:
+
+```julia
+julia> using StaticCompiler, Glibc_jll, Pkg # (Glibc_jll and Pkg fetch the C library of a Linux target; Mingw_jll does the same for Windows)
+
+julia> target = StaticTarget("aarch64-unknown-linux-gnu"; retarget = true, toolchain = LLDToolchain(:gnu; sysroot = StaticCompiler.glibc_sysroot("aarch64-unknown-linux-gnu")));
+
+julia> compile_executable(hello, (), "./", "hello"; filename = "hello_aarch64", target)
+```
+
+The toolchain can be either a [`CCToolchain`](https://github.com/tshort/StaticCompiler.jl/blob/master/@ref) specifying a C compiler, or an [`LLDToolchain`](https://github.com/tshort/StaticCompiler.jl/blob/master/@ref) object specifying an LLVM `lld` to be used (flavors include `:gnu` for Linux, `:darwin` for macOS, `:mingw` for Windows, and `:wasm` for WebAssembly). Julia's LLVM contains the code generators for its own architecture and for WebAssembly only. For any other architecture, the IR can be made (`emit_llvm_only = true`), and `StaticTarget(...; llc = "/path/to/llc")` makes the object with an `llc` that has the desired backend for the same LLVM version.
+
+The [`cross-matrix.yml`](https://github.com/tshort/StaticCompiler.jl/blob/master/.github/workflows/cross-matrix.yml) CI workfoow tests cross-compilation to and from Linux (x86-64 and AArch64), macOS, and Windows.
+
+## Limitations
+
+* GC-tracked allocations and global variables do *not* work with `compile_executable` or `compile_shlib`. This has some interesting consequences, including that all functions _within_ the function you want to compile must either be inlined or return only native types (otherwise Julia would have to allocate a place to put the results, which will fail).
+* Since error handling relies on libjulia, you can only throw errors from standalone-compiled (`compile_executable` / `compile_shlib`) code if an explicit overload has been defined for that particular error with `@device_override` (see [quirks.jl](https://github.com/tshort/StaticCompiler.jl/blob/master/src/quirks.jl)).
+* Type instability. Type unstable code cannot currently be statically compiled via this package.
+* Extra experimental on Windows (PRs welcome if you encounter issues). Should work in WSL on Windows 10+.
+
+## Guide for Package Authors
+
+To enable code to be statically compiled, consider the following:
+
+* Use type-stable code.
+
+* Use Tuples, NamedTuples, StaticArrays, and other types where appropriate. These allocate on the stack and don't use Julia's heap allocation.
+
+* Avoid Julia's internal allocations. That means don't bake in use of Arrays or Strings or Dicts. Types from StaticTools can help, like StaticStrings and MallocArrays.
+
+* If need be, manage memory manually, using `malloc` and `free` from StaticTools.jl. This works with `StaticTools.MallocString` and `StaticTools.MallocArray`, or use [Bumper.jl](https://github.com/MasonProtter/Bumper.jl). 
+
+* Don't use global variables that need to be allocated and initialized. Instead of global variables, use context structures that have an initialization function. It is okay to use global Tuples or NamedTuples as the use of these should be baked into compiled code.
+
+* Use context variables to store program state, inputs, and outputs. Parameterize these typese as needed, so your code can handle normal types (Arrays) and static-friendly types (StaticArrays, MallocArrays, or StrideArrays). The SciML ecosystem does this well ([example](https://github.com/SciML/OrdinaryDiffEq.jl/blob/e7f045950615352ddfcb126d13d92afd2bad05e4/src/integrators/type.jl#L82)). Use of these context variables also enables allocations and initialization to be centralized, so these could be managed by the calling routines in Julia, Python, JavaScript, or other language.
+
+* Arguments and returned values from `compile_shlib` must be native objects such as `Int`, `Float64`, or `Ptr`. They cannot be things like `Tuple{Int, Int}` because that is not natively sized. Such objects need to be passed by reference instead of by value.
+
+* If your code needs an array as a workspace, instead of directly creating it, create it as a function argument (where it could default to a standard array creation). That code could be statically compiled if that function argument is changed to a MallocArray or another static-friendly alternative. 
+
+## Guide for Statically Compiling Code
+
+If you're trying to statically compile generic code, you may run into issues if that code uses features not supported by StaticCompiler. One option is to change the code you're calling using the tips above. If that is not easy, you may by able to compile it anyway. One option is to use method overlays to change what methods are called.
+
+[Cthulhu](https://github.com/JuliaDebug/Cthulhu.jl) is a great help in digging into code, finding type instabilities, and finding other sources of code that may break static compilation.
+
+## Foreign Function Interfacing
+
+Because Julia objects follow C memory layouts, compiled libraries should be usable from most languages that can interface with C. For example, results should be usable with Python's [CFFI](https://cffi.readthedocs.io/en/latest/) package.
+
+For WebAssembly, interface helpers are available at [WebAssemblyInterfaces](https://github.com/tshort/WebAssemblyInterfaces.jl), and users should also see [WebAssemblyCompiler](https://github.com/tshort/WebAssemblyCompiler.jl) for a package more focused on compilation of WebAssebly in general.

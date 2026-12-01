@@ -15,3 +15,5 @@ test.o
 test.so
 test.bc
 /standalone/*
+/docs/src/index.md
+/docs/build/

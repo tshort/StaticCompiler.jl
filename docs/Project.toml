@@ -1,3 +1,9 @@
 [deps]
 Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
-#StaticCompiler = "81625895-6c0f-48fc-b932-11a18313743c"
+StaticCompiler = "81625895-6c0f-48fc-b932-11a18313743c"
+
+[sources]
+StaticCompiler = {path = ".."}
+
+[compat]
+Documenter = "1"
