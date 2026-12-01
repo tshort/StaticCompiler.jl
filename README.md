@@ -10,6 +10,7 @@
 This is an experimental package to compile Julia code to standalone libraries. A system image is not needed.
 
 ## Installation and Usage
+Installation via the package manager:
 ```julia
 using Pkg
 Pkg.add("StaticCompiler")
@@ -18,10 +19,6 @@ or
 ```julia
 ] add StaticCompiler
 ```
-
-## Approach
-
-This package uses the [GPUCompiler package](https://github.com/JuliaGPU/GPUCompiler.jl) to generate code.
 
 ### Standalone compilation
 StaticCompiler.jl provides the functions `compile_executable` and `compile_shlib` for compiling a Julia function to a native executable or shared library for use from outside of Julia:
@@ -56,7 +53,13 @@ julia> target = StaticTarget("aarch64-unknown-linux-gnu"; retarget = true, toolc
 julia> compile_executable(hello, (), "./", "hello"; filename = "hello_aarch64", target)
 ```
 
-The toolchain can be either a [`CCToolchain`](@ref) specifying a C compiler, or an [`LLDToolchain`](@ref) object specifying an LLVM `lld` to be used (for which target flavors may include `:gnu` for Linux, `:darwin` for macOS, `:mingw` for Windows, and `:wasm` for WebAssembly). Julia's LLVM contains the code generators for its own architecture and for WebAssembly only. For any other architecture, the IR can be made (`emit_llvm_only = true`), and `StaticTarget(...; llc = "/path/to/llc")` makes the object with an `llc` that has the desired backend for the same LLVM version.
+The toolchain can be either a [`CCToolchain`](@ref) specifying a C compiler, or an [`LLDToolchain`](@ref) object specifying an LLVM `lld` to be used.
+For an [`LLDToolchain`](@ref), supported target flavors include:
+* `:gnu` for Linux
+* `:darwin` for macOS
+* `:mingw` for Windows
+* `:wasm` for WebAssembly
+Julia's LLVM contains the code generators for its own architecture and for WebAssembly only. For any other architecture, the IR can be made (`emit_llvm_only = true`), and `StaticTarget(...; llc = "/path/to/llc")` makes the object with an `llc` that has the desired backend for the same LLVM version.
 
 The [`cross-matrix.yml`](.github/workflows/cross-matrix.yml) CI workfoow tests cross-compilation to and from Linux (x86-64 and AArch64), macOS, and Windows.
 
@@ -94,12 +97,22 @@ If for some reason, you wish to use a different method table (defined with `Base
 
 `StaticCompiler.empty_table` is available as a method table with no overrides at all, if you do not wish to use StaticCompiler's `@device_override`s.Your own overrides can be added to a table of your own, or to this one, with `Base.Experimental.@overlay(StaticCompiler.empty_table, ...)`.
 
+## Approach
+This package uses [GPUCompiler](https://github.com/JuliaGPU/GPUCompiler.jl) to generate code.
+
+There are two main routes: 
+1. Compile all the way to object files (`.o`) with GPUCompiler, then link into to a single binary with an external compiler or linker; or 
+2. Compile only as far as LLVM IR (`.ll` files), then compile the rest of the way with an external LLVM compiler and linker (i.e., `clang` or `lld`). 
+The former is the default for native compilation on most targets, while the latter is the default for cross-compilation.
+
+An external compiler amay be specified with a [`CCToolchain`](@ref) passed to [`StaticTarget`](@ref), and must have the ability to compile LLVM IR (e.g., `clang`) if route (2) is intended (i.e., with `llvm_to_clang=true`). Analagously, an external linker may be specified with an [`LLDToolchain`](@ref) passed to [`StaticTarget`](@ref), along with its target flavor and flags. This approach provides the most control, especially for cross compilation, but for convenience one may also pass a compiler and its flags directly to `compile_executable`/`compile_shlib` as keyword arguments.
+
 ## Limitations
 
-* GC-tracked allocations and global variables do *not* work with `compile_executable` or `compile_shlib`. This has some interesting consequences, including that all functions _within_ the function you want to compile must either be inlined or return only native types (otherwise Julia would have to allocate a place to put the results, which will fail).
+* GC-tracked allocations and global variables do *not* work with `compile_executable` or `compile_shlib` without some replacement for Julia's GC machinery. This has some interesting consequences, including that all functions _within_ the function you want to compile must generally either be inlined or return only native types (otherwise Julia would have to allocate a place to put the results, which will fail).
 * Since error handling relies on libjulia, you can only throw errors from standalone-compiled (`compile_executable` / `compile_shlib`) code if an explicit overload has been defined for that particular error with `@device_override` (see [quirks.jl](src/quirks.jl)).
-* Type instability. Type unstable code cannot currently be statically compiled via this package.
-* Extra experimental on Windows (PRs welcome if you encounter issues). Should work in WSL on Windows 10+.
+* Type instability. Type-unstable code cannot generally be statically compiled via this package.
+* Extra experimental on Windows, though tested in CI. Should work in WSL on Windows 10+.
 
 ## Guide for Package Authors
 
