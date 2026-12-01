@@ -1,5 +1,6 @@
 # StaticCompiler
 
+[![Docs](https://img.shields.io/badge/docs-dev-blue.svg)](https://tshort.github.io/StaticRuntime.jl/dev/)
 [![CI](https://github.com/tshort/StaticCompiler.jl/actions/workflows/ci.yml/badge.svg)](https://github.com/tshort/StaticCompiler.jl/actions/workflows/ci.yml)
 [![CI (Integration)](https://github.com/tshort/StaticCompiler.jl/actions/workflows/ci-integration.yml/badge.svg)](https://github.com/tshort/StaticCompiler.jl/actions/workflows/ci-integration.yml)
 [![CI (Julia nightly)](https://github.com/tshort/StaticCompiler.jl/workflows/CI%20(Julia%20nightly)/badge.svg)](https://github.com/tshort/StaticCompiler.jl/actions/workflows/ci-julia-nightly.yml)
@@ -9,10 +10,13 @@
 This is an experimental package to compile Julia code to standalone libraries. A system image is not needed.
 
 ## Installation and Usage
-Installation is the same as any other registered Julia package
 ```julia
 using Pkg
 Pkg.add("StaticCompiler")
+```
+or
+```julia
+] add StaticCompiler
 ```
 
 ## Approach
@@ -36,9 +40,25 @@ shell> ls -alh hello
 shell> ./hello
 Hello, world!
 ```
-This approach comes with substantial limitations compared to regular julia code, as you cannot rely on julia's runtime, `libjulia` (see, e.g., [StaticTools.jl](https://github.com/brenhinkeller/StaticTools.jl) for some ways to work around these limitations).
+This approach comes with substantial limitations compared to regular julia code, as you cannot rely on julia's runtime, `libjulia` (see, e.g., [StaticTools.jl](https://github.com/brenhinkeller/StaticTools.jl) or [StaticRuntime.jl](https://github.com/brenhinkeller/StaticRuntime.jl) for some ways to work around these limitations).
 
-The low-level function `StaticCompiler.generate_obj` (not exported) generates object files. This can be used for more control of compilation. This can be used for example, to cross-compile to other targets.
+The low-level function `StaticCompiler.generate_obj` (not exported) generates object files, while `StaticCompiler.generate_ir` generates LLVM IR; either may be used for more control of compilation (e.g., to pass to your own compiler or linker). Which backend is used in the compilation process may be controlled with the `llvm_to_clang` keyword argument, though some targets only support the latter route (i.e. via LLVM IR).
+
+### Cross-compilation
+
+For further control of the compilation process, many StaticCompiler functions (including `compile_executable` and `compile_shlib`) accept a `target` as a keyword argument, which allows cross-compilation (i.e., so that a program can be compiled on one system for use on another):
+
+```julia
+julia> using StaticCompiler, Glibc_jll, Pkg # (Glibc_jll and Pkg fetch the C library of a Linux target; Mingw_jll does the same for Windows)
+
+julia> target = StaticTarget("aarch64-unknown-linux-gnu"; retarget = true, toolchain = LLDToolchain(:gnu; sysroot = StaticCompiler.glibc_sysroot("aarch64-unknown-linux-gnu")));
+
+julia> compile_executable(hello, (), "./", "hello"; filename = "hello_aarch64", target)
+```
+
+The toolchain can be either a [`CCToolchain`](@ref) specifying a C compiler, or an [`LLDToolchain`](@ref) object specifying an LLVM `lld` to be used (for which target flavors may include `:gnu` for Linux, `:darwin` for macOS, `:mingw` for Windows, and `:wasm` for WebAssembly). Julia's LLVM contains the code generators for its own architecture and for WebAssembly only. For any other architecture, the IR can be made (`emit_llvm_only = true`), and `StaticTarget(...; llc = "/path/to/llc")` makes the object with an `llc` that has the desired backend for the same LLVM version.
+
+The [`cross-matrix.yml`](.github/workflows/cross-matrix.yml) CI workfoow tests cross-compilation to and from Linux (x86-64 and AArch64), macOS, and Windows.
 
 ### Method overlays
 
@@ -73,22 +93,6 @@ we define overrides such as
 If for some reason, you wish to use a different method table (defined with `Base.Experimental.@MethodTable` and `Base.Experimental.@overlay`) than the default one provided by StaticCompiler.jl, you can provide it to `compile_executable` and `compile_shlib` via a keyword argument `method_table`.
 
 `StaticCompiler.empty_table` is available as a method table with no overrides at all, if you do not wish to use StaticCompiler's `@device_override`s.Your own overrides can be added to a table of your own, or to this one, with `Base.Experimental.@overlay(StaticCompiler.empty_table, ...)`.
-
-### Cross-compilation
-
-`compile_executable` and `compile_shlib` accept a `target`, so a program can be made on one system for another:
-
-```julia
-julia> using StaticCompiler, Glibc_jll, Pkg # (Glibc_jll and Pkg fetch the C library of a Linux target; Mingw_jll does the same for Windows)
-
-julia> target = StaticTarget("aarch64-unknown-linux-gnu"; retarget = true, toolchain = LLDToolchain(:gnu; sysroot = StaticCompiler.glibc_sysroot("aarch64-unknown-linux-gnu")));
-
-julia> compile_executable(hello, (), "./", "hello"; filename = "hello_aarch64", target)
-```
-
-The toolchain can be either a [`CCToolchain`](@ref) specifying a C compiler, or an [`LLDToolchain`](@ref) object specifying an LLVM `lld` to be used (flavors include `:gnu` for Linux, `:darwin` for macOS, `:mingw` for Windows, and `:wasm` for WebAssembly). Julia's LLVM contains the code generators for its own architecture and for WebAssembly only. For any other architecture, the IR can be made (`emit_llvm_only = true`), and `StaticTarget(...; llc = "/path/to/llc")` makes the object with an `llc` that has the desired backend for the same LLVM version.
-
-The [`cross-matrix.yml`](.github/workflows/cross-matrix.yml) CI workfoow tests cross-compilation to and from Linux (x86-64 and AArch64), macOS, and Windows.
 
 ## Limitations
 

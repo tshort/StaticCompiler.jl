@@ -9,10 +9,17 @@ Give a target its toolchain by `StaticTarget(...; toolchain = ...)` (or `StaticT
 """ Toolchain
 
 """
-    CCToolchain(cc::Cmd)
+```julia
+CCToolchain(cc::Cmd)
+```
 
-Link by a C compiler driver (`clang` by default): the driver compiles what it is given, objects or LLVM IR (`.ll`), and links it. This is how executables and shared libraries were made before toolchains,
-and it still is for the host and for any target that has a driver of its own (`StaticTarget(...; toolchain = CCToolchain(cc))`).
+Compile and/or link using a C compiler (`clang` from `Clang_jll` by default).
+This compiler takes what has been output by `generate_obj` or `generate_ir` (whether objects (`.o`) or LLVM IR (`.ll`)), 
+compiles if needed, and links the result. 
+
+This is the traditional default route for native compilation of executables and shared libraries 
+(where the target system is the same as the host system),
+but provides somewhat more limited possibilities for control of cross-compilation.
 """
 struct CCToolchain <: Toolchain
     cc::Cmd
@@ -22,17 +29,31 @@ CCToolchain(cc::Cmd; builtins::Bool = false) = CCToolchain(cc, builtins)
 CCToolchain(cc::AbstractString; builtins::Bool = false) = CCToolchain(`$cc`; builtins)
 Base.:(==)(a::CCToolchain, b::CCToolchain) = a.cc == b.cc && a.builtins == b.builtins
 
+# the libraries that a flavor of `LLDToolchain` links with, if none are given
+const DEFAULT_LLD_LIBS = Dict(
+    :mingw => ["mingw32", "mingwex", "moldname", "msvcrt", "advapi32", "shell32", "user32", "kernel32"],
+    :gnu => ["c", "m", "dl", "pthread"], # (`dl` and `pthread` are libraries of their own before glibc 2.34, and empty ones in it)
+    :darwin => ["System"], 
+    :wasm => String[],
+)
+
 """
-    LLDToolchain(flavor; sysroot = nothing, dynamic_linker = nothing, libs = nothing, flags = ``, builtins = true)
+```julia
+LLDToolchain(flavor; sysroot = nothing, dynamic_linker = nothing, libs = nothing, flags = ``, builtins = true)
+```
 
 Link objects with the `lld` that Julia has, without a C compiler or its driver. `flavor` is
 * `:gnu`: ELF for Linux. The start files and the libraries of the C library are in `sysroot`, a directory that has the `lib` of a glibc (the `Glibc_jll` artifact provides one). See [`glibc_sysroot`](@ref).
-* `:darwin`: Mach-O for macOS. `sysroot` is the SDK (by default that of Xcode `xcrun --show-sdk-path`); where the host has none, an SDK must be given. See [`macos_sdk`](@ref).
+* `:darwin`: Mach-O for macOS. `sysroot` is the path to the SDK (by default that of Xcode `xcrun --show-sdk-path`); where the host has none, an SDK must be given. See [`macos_sdk`](@ref).
 * `:mingw`: PE for Windows, with the libraries of MinGW-w64 in `sysroot` (the `Mingw_jll` artifact provides one). See [`mingw_sysroot`](@ref).
-* `:wasm`: WebAssembly, a `.wasm` module that exports the entry point and imports the rest.
+* `:wasm`: WebAssembly, a `.wasm` module.
 
-`libs` are the libraries that are linked with (the defaults are those of the flavor), and `flags` are added to the command of the linker. With `builtins`, the object has the definitions of what the code generator calls and no library of the toolchain has (`__udivti3`, `__extendhfsf2`, ...: see [`add_builtins!`](@ref)).
-Nothing makes a `main`: the object has one (see the `main_wrapper` of [`generate_obj`](@ref); [`generate_executable`](@ref) asks for it when the toolchain is not a `CCToolchain`).
+Keyword arguments include
+* `sysroot` - the path to the relevant system library, as a `String`, or `nothing` to defer to defaults
+* `dynamic_linker` - the dynamic linker to use, as a `String`, or `nothing` to defer to defaults
+* `libs` - the libraries to link against, as a `String`, or `nothing` to defer to defaults
+* `flags` - any optional flags to be passed to the linker
+* `builtins` - if true, any llvm builtins which the target does not support will be replaced with emulated versions; see [`add_builtins!`](@ref)).
 """
 struct LLDToolchain <: Toolchain
     flavor::Symbol
@@ -42,11 +63,6 @@ struct LLDToolchain <: Toolchain
     flags::Cmd
     builtins::Bool
 end
-# the libraries that a flavor of `LLDToolchain` links with, if none are given
-const DEFAULT_LLD_LIBS = Dict(:gnu => ["c", "m", "dl", "pthread"], # (`dl` and `pthread` are libraries of their own before glibc 2.34, and empty ones in it)
-                               :darwin => ["System"], :wasm => String[],
-                              :mingw => ["mingw32", "mingwex", "moldname", "msvcrt", "advapi32", "shell32", "user32", "kernel32"])
-
 function LLDToolchain(flavor::Symbol; sysroot = nothing, dynamic_linker = nothing, libs = nothing, flags = ``, builtins::Bool = true)
     flavor in keys(DEFAULT_LLD_LIBS) || throw(ArgumentError("the flavor of `LLDToolchain` is `:gnu`, `:darwin`, `:mingw` or `:wasm`, not `$(repr(flavor))`"))
     libs === nothing && (libs = DEFAULT_LLD_LIBS[flavor])
@@ -185,9 +201,6 @@ function clang()
     end
     return cmd
 end
-
-
-## lld
 
 # the directory of a sysroot that has the start files of the C library
 function crt_directory(sysroot::AbstractString)

@@ -9,7 +9,7 @@ using StaticTools: @symbolcall, @c_str, println
 using Base: BinaryPlatforms.Platform, BinaryPlatforms.HostPlatform
 using Base: BinaryPlatforms.arch, BinaryPlatforms.os_str, BinaryPlatforms.libc_str
 export compile_shlib, compile_executable
-export static_code_llvm, static_code_typed, static_llvm_module, static_code_native
+export static_code_llvm, static_code_typed, static_code_native, static_llvm_module
 export @device_override, @print_and_throw
 export StaticTarget, CCToolchain, LLDToolchain
 
@@ -271,19 +271,6 @@ function generate_shlib_fptr(path::String, name, filename::String=name)
     fptr
 end
 
-# As above, but also compile (maybe remove this method in the future?)
-function generate_shlib_fptr(f, tt, path::String=tempname(), name=fix_name(f), filename::String=name;
-        temp::Bool=true,
-        kwargs...
-    )
-    generate_shlib(f, tt, path, name, filename; kwargs...)
-    fptr = generate_shlib_fptr(path, name, filename)
-    if temp
-        atexit(()->rm(path; recursive=true))
-    end
-    fptr
-end
-
 """
 ```julia
 generate_executable(f, tt, path::String, name, filename=string(name);
@@ -416,7 +403,6 @@ function generate_shlib(funcs::Union{Array,Tuple}, path::String=tempname(), file
     return path, filename
 end
 
-# (`llvm_postprocess` is accepted and ignored by the three `static_code_*` functions: wrappers, like StaticRuntime's, pass the same keywords to all of the functions that they wrap)
 """
 ```julia
 static_code_llvm(f, types; target::StaticTarget=StaticTarget(), kwargs...)
@@ -438,7 +424,7 @@ The typed Julia code of `f` for the argument types `types`, as `code_typed` of J
 compiler for the `target` sees it, with the method overlays of this package: a vector of
 `CodeInfo => return type` pairs.
 """
-function static_code_typed(@nospecialize(func), @nospecialize(types); target::StaticTarget=StaticTarget(), llvm_postprocess=nothing, kwargs...)
+function static_code_typed(@nospecialize(func), @nospecialize(types); target::StaticTarget=StaticTarget(), kwargs...)
     job = static_job(func, types; target, kwargs...)
     GPUCompiler.code_typed(job)
 end
@@ -450,42 +436,31 @@ static_code_native(f, tt, fname=fix_name(f); target::StaticTarget=StaticTarget()
 Print the assembly that `f` compiles to for the argument types `tt` for the `target`, as the code
 generator of LLVM makes it.
 """
-function static_code_native(@nospecialize(f), @nospecialize(tt), fname=fix_name(f); target::StaticTarget=StaticTarget(), llvm_postprocess=nothing, kwargs...)
+function static_code_native(@nospecialize(f), @nospecialize(tt), fname=fix_name(f); target::StaticTarget=StaticTarget(), kwargs...)
     job = static_job(f, tt; name=fname, target, kwargs...)
     GPUCompiler.code_native(stdout, job; libraries=false)
 end
 
-const CONTEXT_DOC = """
-The module belongs to the active thread-safe context, so call this function in a
-`GPUCompiler.JuliaContext() do ctx ... end` block, and dispose of the module (or hand it to an
-operation that consumes it, like `LLVM.link!(dst, mod)`) before the block ends. Without an
-active thread-safe context, a new one is created for the module, which is never disposed of
-(i.e., every such call leaks a context)."""
 
 """
 ```julia
 static_llvm_module(f, tt, name=fix_name(f); demangle=true, target::StaticTarget=StaticTarget(), kwargs...)
+static_llvm_module(funcs::Union{Array,Tuple}; demangle=true, target::StaticTarget=StaticTarget(), kwargs...)
 ```
 Compile the method of `f` for the argument types `tt` to an `LLVM.Module`, which the caller
 owns.
 
-$CONTEXT_DOC
+The module belongs to the active thread-safe context, so call this function in a
+`GPUCompiler.JuliaContext() do ctx ... end` block, and dispose of the module (or hand it to an
+operation that consumes it, like `LLVM.link!(dst, mod)`) before the block ends. Without an
+active thread-safe context, a new one is created for the module, which is never disposed of
+(i.e., every such call leaks a context).
 """
 function static_llvm_module(f, tt, name=fix_name(f); demangle=true, target::StaticTarget=StaticTarget(), kwargs...)
     with_module_context() do
         compile_llvm_module(f, tt, name; demangle, target, kwargs...)
     end
 end
-
-"""
-```julia
-static_llvm_module(funcs::Union{Array,Tuple}; demangle=true, target::StaticTarget=StaticTarget(), kwargs...)
-```
-Compile the methods of an array of tuples `(f, tt)` of functions and argument types to a
-single `LLVM.Module`, which the caller owns.
-
-$CONTEXT_DOC
-"""
 function static_llvm_module(funcs::Union{Array,Tuple}; demangle=true, target::StaticTarget=StaticTarget(), kwargs...)
     with_module_context() do
         compile_llvm_module(funcs; demangle, target, kwargs...)
@@ -659,7 +634,9 @@ generate_ir(f, tt; kwargs...) = generate_ir(((f, tt),); kwargs...)
 
 
 """
-    link(toolchain, target, inputs::Vector{String}, output::String; kind = :executable, entry = nothing, cflags = ``) -> path
+```julia
+link(toolchain, target, inputs::Vector{String}, output::String; kind = :executable, entry = nothing, cflags = ``) -> path
+```
 
 Link the `inputs` (object files, or LLVM IR files if the toolchain is a `CCToolchain`) 
 into an executable (`kind = :executable`) or shared library (`kind = :shared`), and return its path. 

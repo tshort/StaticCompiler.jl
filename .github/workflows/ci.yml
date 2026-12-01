@@ -33,7 +33,7 @@ jobs:
             version: '1'
             os: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v6
       - uses: KyleMayes/install-llvm-action@v2
         with:
           version: "17"
