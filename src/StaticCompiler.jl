@@ -24,6 +24,8 @@ include("llvm.jl")
 fix_name(f::Function) = fix_name(string(nameof(f)))
 fix_name(s) = String(GPUCompiler.safe_name(s))
 
+include("mangling.jl")
+
 # Check that `f(types...)` is compilable to a native entry point, returning the tuple type of `types`
 function check_signature(f, types; target::StaticTarget=StaticTarget(), kwargs...)
     tt = Base.to_tuple_type(types)
@@ -136,7 +138,7 @@ end
 function compile_executable(funcs::Union{Array,Tuple}, path::String=pwd(), name=fix_name(first(first(funcs)));
         filename::String = name,
         target::StaticTarget=StaticTarget(),    # The target for compilation, including OS and architecture as well as other options
-        demangle::Bool = true,                  # Whether or not function names should be exactly as they are in Julia
+        demangle::Union{Bool,Symbol} = true,    # `true`: names as they are in Julia; `false`: `julia_` and the types of the arguments; `:itanium`: C++ names
         llvm_to_clang::Bool = needs_ir(target), # If true, compilation is completed by an external compiler given our LLVM IR
         cc = nothing,                           # Compiler, may specify to override defaults
         cflags = ``,                            # Compiler flags, may specify to override defaults
@@ -176,9 +178,11 @@ Arguments and returned values from `compile_shlib` must be native objects such a
 They should not be things like `Tuple{Int, Int}` because that is not natively sized. 
 Such objects should to be passed by reference instead of by value.
 
-If `demangle` is set to `false`, compiled function names are prefixed with "julia_", 
-and suffixed with their argument types, if any (`julia_f_Int64_Int64`, `julia_f_Float64`, `julia_main`). 
-In the event of any remaining collisions, names are further suffixed with a number, in order of method age.
+The `demangle` keyword argument determines what the functions are called in the compiled library: 
+* `true` (the default) as they are in Julia (`my_add`); 
+* `false`, "julia_", the name of the function, and the types of its arguments (`julia_my_add_Int64_Int64`, `julia_main`; numbered for any remaining collisions); 
+* `:itanium`, as a C++ compiler would name them (`_Z6my_addll`, which `c++filt` reads as `my_add(long, long)`), with the C and C++ types of the arguments where applicable (`Int32` is `int`, `Ptr{UInt8}` is `unsigned char*`, `Cstring` is `const char*`) and Julia's own types named as classes in the namespace of their module. 
+Multiple methods of one function, if compiled together into the same library, require `false` or `:itanium`.
 
 ### Examples
 ```julia
@@ -213,7 +217,7 @@ end
 function compile_shlib(funcs::Union{Array,Tuple}, path::String=pwd();
         filename = "libfoo",
         target::StaticTarget=StaticTarget(),    # The target for compilation, including OS and architecture as well as other options
-        demangle::Bool = true,                  # Whether or not function names should be exactly as they are in Julia
+        demangle::Union{Bool,Symbol} = true,    # `true`: names as they are in Julia; `false`: `julia_` and the types of the arguments; `:itanium`: C++ names
         llvm_to_clang::Bool = needs_ir(target), # If true, compilation is completed by an external compiler given our LLVM IR
         cc = nothing,                           # Compiler, may specify to override defaults
         cflags = ``,                            # Compiler flags, may specify to override defaults
@@ -303,7 +307,7 @@ Hello, world!
 generate_executable(f, tt, args...; kwargs...) = generate_executable(((f, tt),), args...; kwargs...)
 function generate_executable(funcs::Union{Array,Tuple}, path=tempname(), name=fix_name(first(first(funcs))), filename=name;
         target::StaticTarget=StaticTarget(),    # The target for compilation, including OS and architecture as well as other options
-        demangle::Bool = true,                  # Whether or not function names should be exactly as they are in Julia
+        demangle::Union{Bool,Symbol} = true,    # `true`: names as they are in Julia; `false`: `julia_` and the types of the arguments; `:itanium`: C++ names
         llvm_to_clang::Bool = needs_ir(target), # If true, compilation is completed by an external compiler given our LLVM IR
         cc = nothing,                           # Compiler, may specify to override defaults
         cflags = ``,                            # Compiler flags, may specify to override defaults
@@ -317,7 +321,7 @@ function generate_executable(funcs::Union{Array,Tuple}, path=tempname(), name=fi
 
     # Prepare objects or (if llvm_to_clang is set) IR. A linker that is not a compiler driver is given an object that has a `main`, and so is a driver when
     # `main_prologue` asks for code to run first, which the `main` of the object has (the driver would be given a `main` of its own, with nothing before the entry point)
-    fn = demangle ? "$name" : "julia_" * entry_names(funcs; demangle)[1] # (the name of the first function and the types of its arguments)
+    fn = demangle === true ? "$name" : entry_names(funcs; demangle, target)[1] # (the name of the first function, as `demangle` says)
     main_wrapper = !(tc isa CCToolchain) || !isnothing(main_prologue) ? fn : nothing
     _, obj_or_ir_path = generate_obj(funcs, path, filename; demangle, target, emit_llvm_only=llvm_to_clang, main_wrapper, main_prologue, llvm_postprocess, llvm_finalize, kwargs...)
 
@@ -346,9 +350,11 @@ Low level interface for compiling a shared object / dynamically loaded library
  (`.so` / `.dylib`) for function `f` given a tuple type `tt` characterizing
 the types of the arguments for which the function will be compiled.
 
-If `demangle` is set to `false`, compiled function names are prefixed with "julia_", 
-and suffixed with their argument types, if any (`julia_f_Int64_Int64`, `julia_f_Float64`, `julia_main`). 
-In the event of any remaining collisions, names are further suffixed with a number, in order of method age.
+The `demangle` keyword argument determines what the functions are called in the compiled library: 
+* `true` (the default) as they are in Julia (`my_add`); 
+* `false`, "julia_", the name of the function, and the types of its arguments (`julia_my_add_Int64_Int64`, `julia_main`; numbered for any remaining collisions); 
+* `:itanium`, as a C++ compiler would name them (`_Z6my_addll`, which `c++filt` reads as `my_add(long, long)`), with the C and C++ types of the arguments where applicable (`Int32` is `int`, `Ptr{UInt8}` is `unsigned char*`, `Cstring` is `const char*`) and Julia's own types named as classes in the namespace of their module. 
+Multiple methods of one function, if compiled together into the same library, require `false` or `:itanium`.
 
 ### Examples
 ```julia
@@ -385,7 +391,7 @@ end
 # As above, but taking an array of functions and returning a single shlib
 function generate_shlib(funcs::Union{Array,Tuple}, path::String=tempname(), filename::String="libfoo";
         target::StaticTarget=StaticTarget(),    # The target for compilation, including OS and architecture as well as other options
-        demangle::Bool = true,                  # Whether or not function names should be exactly as they are in Julia
+        demangle::Union{Bool,Symbol} = true,    # `true`: names as they are in Julia; `false`: `julia_` and the types of the arguments; `:itanium`: C++ names
         llvm_to_clang::Bool = needs_ir(target), # If true, compilation is completed by an external compiler given our LLVM IR
         cc = nothing,                           # Compiler, may specify to override defaults
         cflags = ``,                            # Compiler flags, may specify to override defaults
@@ -398,7 +404,7 @@ function generate_shlib(funcs::Union{Array,Tuple}, path::String=tempname(), file
 
     # Prepare objects or (if llvm_to_clang is set) IR. The functions of a DLL are exported (before the hook of the caller, which sees the module as it is linked)
     finalize = function (mod)
-        iswindows(target) && add_dllexport!(mod, funcs; demangle)
+        iswindows(target) && add_dllexport!(mod, funcs; demangle, target)
         isnothing(llvm_finalize) || llvm_finalize(mod)
     end
     lib_path = joinpath(path, output_name(tc, target, filename; kind = :shared))
@@ -501,13 +507,14 @@ function compile_llvm_module(f, tt, name=nothing;
         validate=false, 
         libraries=false, 
         llvm_postprocess=nothing, 
+        symbol=nothing,
         kwargs...,
     )
-    # (without a name of its own: the name of the function, with the types of the arguments after `julia_` if `demangle` is `false`, as `entry_names` has it)
-    name === nothing && (name = only(entry_names(((f, tt),); demangle)))
-    if !demangle
-        name = "julia_"*name
+    # (`symbol` is the name in the object, which `entry_names` made; or the name that was given, with `julia_` before it if `demangle` is `false`; or the name that `demangle` says, of the function and its types)
+    if symbol === nothing
+        symbol = name === nothing ? only(entry_names(((f, tt),); demangle, target)) : demangle === false ? "julia_" * name : name
     end
+    name = symbol
     job = static_job(f, tt; name, target, strip, only_entry, validate, libraries, kwargs...)
     m, _ = GPUCompiler.compile(:llvm, job)
     try
@@ -521,76 +528,6 @@ function compile_llvm_module(f, tt, name=nothing;
     return m
 end
 
-# The functions of a module are named by the name of the function (`fix_name`). With `demangle = true` those are the names that Julia has: two methods of one function (or two functions that have one name) would be
-# two functions of the same name in the module, which LLVM refuses (as an error of the linker, which does not say which entry points they are), so the entry points are to be given functions of their own.
-# With `demangle = false` the name is `julia_`, the name of the function, and the types of the arguments (`julia_my_add_Int64_Int64`, `julia_my_add_hello_struct`, `julia_main`), always, so that it does not
-# change when methods are added or redefined; and where that is not enough (the same types from two modules, or a name that is very long) the names are numbered, in the order that the methods were defined (the oldest
-# first: `..._1`, `..._2`). This gives the names without `julia_`.
-function entry_names(funcs; demangle::Bool = true)
-    base = String[fix_name(f) for (f, _) in funcs]
-    if demangle
-        for name in unique(base)
-            group = findall(==(name), base)
-            length(group) > 1 || continue
-            throw(ArgumentError("more than one entry point is named `$name` ($(describe_entries([funcs[i] for i in group]))): with `demangle = true` the name of an entry point is the name of its function, whatever the types of the arguments, " *
-                                "so each needs a function of its own (for example `$(name)_int(a, b) = $name(a, b)` and `$(name)_struct(s) = $name(s)`, and these as the entry points); " *
-                                "with `demangle = false` the names have the types of the arguments: `julia_$(name)_Int64_Int64`, ..."))
-        end
-        return base
-    end
-    names = String[add_suffix(name, argument_suffix(tt)) for (name, (_, tt)) in zip(base, funcs)]
-    # (what the types do not tell apart, or what is too long, is numbered: the oldest method first, and in the order that they are given in for those that are as old)
-    for suffixed in unique(names)
-        same = findall(==(suffixed), names)
-        (length(same) > 1 || length(suffixed) > 120) || continue
-        for (rank, i) in enumerate(sort(same; by = i -> (definition_world(funcs[i]...), i)))
-            names[i] = string(base[i], "_", rank)
-        end
-    end
-    length(unique(names)) == length(names) || throw(ArgumentError("the names of the entry points made from the types of their arguments are not all different ($(join(names, ", "))): one of the functions has a name like another's with a suffix"))
-    return names
-end
-
-# the types of the arguments as part of a name: `Int64_Int64`, `Vector_Int64`, `Ptr_Ptr_UInt8`, and nothing for a function that takes none
-add_suffix(name, suffix) = isempty(suffix) ? name : string(name, "_", suffix)
-function argument_suffix(tt)
-    types = Base.to_tuple_type(tt).parameters
-    isempty(types) && return ""
-    parts = map(types) do T
-        text = replace(string(T), r"(?:[A-Za-z_]\w*\.)+" => "") # (without the modules: `Main.hello_struct`)
-        text = replace(fix_name(text), r"_+" => "_")
-        strip(text, '_')
-    end
-    return join(parts, "_")
-end
-
-describe_entries(entries) = join(("$(nameof(f))$(tt isa Tuple ? tt : (tt,))" for (f, tt) in entries), " and ")
-
-# the world in which the method that is called for these types was defined (later than all that is not a method of Julia code, if there is none)
-function definition_world(f, tt)
-    try
-        return Base.which(f, Base.to_tuple_type(tt)).primary_world
-    catch
-        return typemax(UInt)
-    end
-end
-
-function compile_llvm_module(funcs::Union{Array,Tuple}; kwargs...)
-    names = entry_names(funcs; demangle = get(kwargs, :demangle, true))
-    (f, tt), rest... = funcs
-    mod = compile_llvm_module(f, tt, names[1]; kwargs...)
-    try
-        for ((f, tt), name) in zip(rest, names[2:end])
-            # consumes the module, also when linking fails
-            link!(mod, compile_llvm_module(f, tt, name; kwargs...))
-        end
-        run!(MergeFunctionsPass(), mod)
-    catch
-        dispose(mod)
-        rethrow()
-    end
-    return mod
-end
 
 """
 ```julia
@@ -613,9 +550,11 @@ Returns the directory and the path of the file that was written: `filenamebase.o
 `target` is the [`StaticTarget`](@ref) that the code is made for, which can be one that the host cannot run (see its documentation: the code is then made for the host, retargeted, and the object is made by Julia's LLVM
 if it has the code generator for the target, and else by the target's `llc`; an error says so if neither can). The default is the native target.
 
-If `demangle` is set to `false`, compiled function names are prefixed with "julia_", 
-and suffixed with their argument types, if any (`julia_f_Int64_Int64`, `julia_f_Float64`, `julia_main`). 
-In the event of any remaining collisions, names are further suffixed with a number, in order of method age.
+`demangle` determines what the functions are called in the compiled library: 
+* `true` (the default) as they are in Julia (`my_add`); 
+* `false`, "julia_", the name of the function, and the types of its arguments (`julia_my_add_Int64_Int64`, `julia_main`; numbered for any remaining collisions); 
+* `:itanium`, as a C++ compiler would name them (`_Z6my_addll`, which `c++filt` reads as `my_add(long, long)`), with the C and C++ types of the arguments where applicable (`Int32` is `int`, `Ptr{UInt8}` is `unsigned char*`, `Cstring` is `const char*`) and Julia's own types named as classes in the namespace of their module. 
+Multiple methods of one function, if compiled together into the same library, require `false` or `:itanium`.
 
 If `emit_llvm_only` is set, the LLVM IR (`.ll` file) is written in place of the object, 
 for a compiler that makes the object (see [`generate_ir`](@ref)).
@@ -689,8 +628,10 @@ end
 generate_ir(funcs::Union{Array,Tuple}; target::StaticTarget=StaticTarget(), demangle=true, llvm_postprocess=nothing, kwargs...) -> String
 generate_ir(f, tt; kwargs...) -> String
 ```
-The LLVM IR (as text) of the functions that `generate_obj` would compile to an object file, for tools that take IR instead (a downstream package that makes the object or
-the executable of a target by itself, for example): nothing is written to the file system, and the module (which cannot outlive its context) is not returned.
+The LLVM IR (as text) of the functions that `generate_obj` would compile to an object file, for tools that take IR instead 
+(a downstream package that makes the object or the executable of a target by itself, for example).
+
+Nothing is written to the file system, and the module (which cannot outlive its context) is not returned.
 """
 function generate_ir(funcs::Union{Array,Tuple}; target::StaticTarget=StaticTarget(), demangle = true, main_wrapper = nothing, main_prologue = nothing, llvm_postprocess = nothing, llvm_finalize = nothing, kwargs...)
     GPUCompiler.JuliaContext() do context

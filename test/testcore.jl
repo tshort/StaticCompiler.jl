@@ -512,13 +512,13 @@ name_clash_pair(s) = name_clash(s)
 @testset "Entry points of one name" begin
     entries = ((name_clash, Tuple{NameClashPair}), (name_clash, Tuple{Int,Int,Int}), (name_clash, Tuple{Int,Int}))
     err = try StaticCompiler.generate_obj(entries, mktempdir(), "clash"; demangle = true); nothing catch e e end
-    @test err isa ArgumentError && occursin("more than one entry point is named `name_clash`", err.msg) && occursin("demangle = false", err.msg)
+    @test err isa ArgumentError && occursin("More than one entry point is named `name_clash`", err.msg) && occursin("demangle = false", err.msg)
     # (the names have the types, whatever the order that the methods were defined or are given in)
-    @test StaticCompiler.entry_names(entries; demangle = false) == ["name_clash_NameClashPair", "name_clash_Int64_Int64_Int64", "name_clash_Int64_Int64"]
+    @test StaticCompiler.entry_names(entries; demangle = false) == ["julia_name_clash_NameClashPair", "julia_name_clash_Int64_Int64_Int64", "julia_name_clash_Int64_Int64"]
     @test StaticCompiler.entry_names(reverse(entries); demangle = false) == reverse(StaticCompiler.entry_names(entries; demangle = false))
     @test StaticCompiler.argument_suffix(()) == "" && StaticCompiler.argument_suffix(Tuple{Vector{Int},Ptr{Ptr{UInt8}}}) == "Vector_Int64_Ptr_Ptr_UInt8"
     # (what the types do not tell apart is numbered, the oldest method first)
-    @test StaticCompiler.entry_names(((name_clash, Tuple{Int,Int}), (name_clash, Tuple{Int,Int})); demangle = false) == ["name_clash_1", "name_clash_2"]
+    @test StaticCompiler.entry_names(((name_clash, Tuple{Int,Int}), (name_clash, Tuple{Int,Int})); demangle = false) == ["julia_name_clash_1", "julia_name_clash_2"]
     ir = StaticCompiler.generate_ir(entries; demangle = false)
     @test occursin(r"define [^\n]*@julia_name_clash_Int64_Int64\(i64[^,\n]*, i64[^,\n)]*\)", ir) # (the method of two numbers)
     @test count(r"define [^\n]*@julia_name_clash_\w+\(", ir) == 3
@@ -526,9 +526,49 @@ name_clash_pair(s) = name_clash(s)
     _, obj = StaticCompiler.generate_obj(((name_clash_int, Tuple{Int,Int}), (name_clash_pair, Tuple{NameClashPair})), mktempdir(), "noclash")
     @test isfile(obj)
     # (with `demangle = false` the types are in every name, also of an entry point that is alone: `julia_`, the function, and the types if it has arguments)
-    @test StaticCompiler.entry_names(((name_clash_int, Tuple{Int,Int}),); demangle = false) == ["name_clash_int_Int64_Int64"]
-    @test StaticCompiler.entry_names(((name_clash_int, ()),); demangle = false) == ["name_clash_int"] # (nothing for a function that takes no arguments)
+    @test StaticCompiler.entry_names(((name_clash_int, Tuple{Int,Int}),); demangle = false) == ["julia_name_clash_int_Int64_Int64"]
+    @test StaticCompiler.entry_names(((name_clash_int, ()),); demangle = false) == ["julia_name_clash_int"] # (nothing for a function that takes no arguments)
     @test occursin("@julia_name_clash_int_Int64_Int64(", string(StaticCompiler.static_llvm_module(name_clash_int, Tuple{Int,Int}; demangle = false)))
     # (one entry point, or names that differ, are as they were)
     @test StaticCompiler.entry_names(((name_clash_int, Tuple{Int,Int}), (name_clash_pair, Tuple{NameClashPair})); demangle = true) == ["name_clash_int", "name_clash_pair"]
+end
+
+# `demangle = :itanium`: the names of the Itanium C++ ABI, which these are (checked with the names that clang makes of the same declarations in C++: `_Z6my_addll`, ...)
+module ItaniumNames
+    module Inner
+        struct P; a::Int; end
+        struct Q{T}; a::Int; end
+        h(a, b, c, d, e, f) = 1
+        k(a, b, c, d) = 1
+    end
+end
+struct ItaniumPoint; a::Int; end
+itanium_add(a, b) = a + b
+itanium_add(s::ItaniumPoint) = s.a
+itanium_none() = 1
+itanium_many(a...) = 1
+@testset "Itanium names" begin
+    en(f, tt; kw...) = only(StaticCompiler.entry_names(((f, tt),); demangle = :itanium, kw...))
+    @test en(itanium_add, (Int, Int)) == "_Z11itanium_addll"
+    @test en(itanium_add, (ItaniumPoint,)) == "_Z11itanium_add12ItaniumPoint"
+    @test en(itanium_none, ()) == "_Z12itanium_nonev"
+    # (`long` has 32 bits on Windows: `long long`, `x`)
+    @test en(itanium_add, (Int, UInt); target = StaticCompiler.StaticTarget("x86_64-w64-mingw32")) == "_Z11itanium_addxy"
+    # the numbers, pointers, strings and complex numbers
+    @test en(itanium_many, (Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Int128, UInt128, Float32, Float64, Char, Bool)) == "_Z12itanium_manyahstijlmnofdDib"
+    @test en(itanium_many, (Ptr{UInt8}, Ptr{UInt8}, Ptr{Cvoid}, Cstring, ComplexF64)) == "_Z12itanium_manyPhS_PvPKcCd"
+    # types of Julia as C++ classes in the namespaces of their modules, and repeated parts replaced by substitutions
+    @test en(itanium_many, (Vector{Int}, Vector{Int}, Tuple{Int,Float64}, Tuple{})) == "_Z12itanium_manyN4Core5ArrayIlLl1EEES1_NS_5TupleIJldEEENS2_IJEEE"
+    P, Q = ItaniumNames.Inner.P, ItaniumNames.Inner.Q
+    @test en(ItaniumNames.Inner.h, (Ptr{P}, P, Q{P}, Q{P}, Q{Int}, Q{Q{P}})) == "_ZN12ItaniumNames5Inner1hEPNS0_1PES1_NS0_1QIS1_EES4_NS3_IlEENS3_IS4_EE"
+    @test en(ItaniumNames.Inner.k, (Array{P,2}, Array{P,2}, Dict{Int,Float64}, Dict{Float64,Float64})) == "_ZN12ItaniumNames5Inner1kEN4Core5ArrayINS0_1PELl2EEES4_N4Base4DictIldEENS6_IddEE"
+    # the object has them
+    # (of the host's own target: `long` is 32 bits on Windows, where `Int` is `x`)
+    entries = ((itanium_add, (Int, Int)), (itanium_add, (ItaniumPoint,)))
+    expected = StaticCompiler.entry_names(entries; demangle = :itanium, target = StaticCompiler.StaticTarget())
+    @test expected == [Sys.iswindows() ? "_Z11itanium_addxx" : "_Z11itanium_addll", "_Z11itanium_add12ItaniumPoint"]
+    _, obj = StaticCompiler.generate_obj(entries, mktempdir(), "itanium"; demangle = :itanium)
+    bytes = String(read(obj))
+    @test all(name -> occursin(name, bytes), expected)
+    @test_throws ArgumentError StaticCompiler.entry_names(((itanium_add, (Int, Int)),); demangle = :nope)
 end

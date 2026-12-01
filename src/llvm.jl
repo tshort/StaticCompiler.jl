@@ -123,9 +123,8 @@ function add_main_wrapper!(mod::LLVM.Module, entry::AbstractString, target::Stat
 end
 
 # Export the compiled entry points from a Windows DLL
-function add_dllexport!(mod::LLVM.Module, funcs; demangle=true)
-    for (name, (f, _)) in zip(entry_names(funcs; demangle), funcs)
-        name_f = (demangle ? "" : "julia_") * name
+function add_dllexport!(mod::LLVM.Module, funcs; demangle=true, target=nothing)
+    for name_f in entry_names(funcs; demangle, target)
         llvmf = get(mod.functions, name_f, nothing)
         if llvmf !== nothing && !isdeclaration(llvmf)
             llvmf.dllstorage = LLVM.DLLStorageClass.Export
