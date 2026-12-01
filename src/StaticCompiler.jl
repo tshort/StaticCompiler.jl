@@ -172,9 +172,13 @@ compile_shlib(funcs::Array, [path::String=pwd()];
 ```
 As `compile_executable`, but compiling to a standalone `.dylib`/`.so` shared library.
 
-Arguments and returned values from `compile_shlib` must be native objects such as `Int`, `Float64`, or `Ptr`. They cannot be things like `Tuple{Int, Int}` because that is not natively sized. Such objects need to be passed by reference instead of by value.
+Arguments and returned values from `compile_shlib` must be native objects such as `Int`, `Float64`, or `Ptr`. 
+They should not be things like `Tuple{Int, Int}` because that is not natively sized. 
+Such objects should to be passed by reference instead of by value.
 
-If `demangle` is set to `false`, compiled function names are prepended with "julia_".
+If `demangle` is set to `false`, compiled function names are prefixed with "julia_", 
+and suffixed with their argument types, if any (`julia_f_Int64_Int64`, `julia_f_Float64`, `julia_main`). 
+In the event of any remaining collisions, names are further suffixed with a number, in order of method age.
 
 ### Examples
 ```julia
@@ -278,8 +282,10 @@ generate_executable(f, tt, path::String, name, filename=string(name);
     llvm_postprocess=nothing, llvm_finalize=nothing, main_prologue=nothing, kwargs...)
 ```
 Attempt to compile a standalone executable that runs `f`.
-Low-level interface; you should generally use `compile_executable` instead. The keywords are those of `compile_executable`; the hooks are passed to [`generate_obj`](@ref). With a `main_prologue` the object has its own `main`,
-whichever the toolchain.
+Low-level interface; you should generally use `compile_executable` instead. 
+
+The keywords are those of `compile_executable`; the hooks are passed to [`generate_obj`](@ref). 
+With a `main_prologue` the object has its own `main`, whichever the toolchain.
 
 ### Examples
 ```julia
@@ -311,7 +317,7 @@ function generate_executable(funcs::Union{Array,Tuple}, path=tempname(), name=fi
 
     # Prepare objects or (if llvm_to_clang is set) IR. A linker that is not a compiler driver is given an object that has a `main`, and so is a driver when
     # `main_prologue` asks for code to run first, which the `main` of the object has (the driver would be given a `main` of its own, with nothing before the entry point)
-    fn = demangle ? "$name" : "julia_$name"
+    fn = demangle ? "$name" : "julia_" * entry_names(funcs; demangle)[1] # (the name of the first function and the types of its arguments)
     main_wrapper = !(tc isa CCToolchain) || !isnothing(main_prologue) ? fn : nothing
     _, obj_or_ir_path = generate_obj(funcs, path, filename; demangle, target, emit_llvm_only=llvm_to_clang, main_wrapper, main_prologue, llvm_postprocess, llvm_finalize, kwargs...)
 
@@ -340,7 +346,9 @@ Low level interface for compiling a shared object / dynamically loaded library
  (`.so` / `.dylib`) for function `f` given a tuple type `tt` characterizing
 the types of the arguments for which the function will be compiled.
 
-If `demangle` is set to `false`, compiled function names are prepended with "julia_".
+If `demangle` is set to `false`, compiled function names are prefixed with "julia_", 
+and suffixed with their argument types, if any (`julia_f_Int64_Int64`, `julia_f_Float64`, `julia_main`). 
+In the event of any remaining collisions, names are further suffixed with a number, in order of method age.
 
 ### Examples
 ```julia
@@ -456,7 +464,7 @@ operation that consumes it, like `LLVM.link!(dst, mod)`) before the block ends. 
 active thread-safe context, a new one is created for the module, which is never disposed of
 (i.e., every such call leaks a context).
 """
-function static_llvm_module(f, tt, name=fix_name(f); demangle=true, target::StaticTarget=StaticTarget(), kwargs...)
+function static_llvm_module(f, tt, name=nothing; demangle=true, target::StaticTarget=StaticTarget(), kwargs...)
     with_module_context() do
         compile_llvm_module(f, tt, name; demangle, target, kwargs...)
     end
@@ -485,7 +493,7 @@ function with_module_context(f)
 end
 
 # compile to a module in the active (Julia) context, which must outlive the module
-function compile_llvm_module(f, tt, name=fix_name(f); 
+function compile_llvm_module(f, tt, name=nothing; 
         target::StaticTarget=StaticTarget(), 
         demangle=true, 
         strip=true,
@@ -495,6 +503,8 @@ function compile_llvm_module(f, tt, name=fix_name(f);
         llvm_postprocess=nothing, 
         kwargs...,
     )
+    # (without a name of its own: the name of the function, with the types of the arguments after `julia_` if `demangle` is `false`, as `entry_names` has it)
+    name === nothing && (name = only(entry_names(((f, tt),); demangle)))
     if !demangle
         name = "julia_"*name
     end
@@ -511,13 +521,68 @@ function compile_llvm_module(f, tt, name=fix_name(f);
     return m
 end
 
-function compile_llvm_module(funcs::Union{Array,Tuple}; kwargs...)
-    (f, tt), rest... = funcs
-    mod = compile_llvm_module(f, tt; kwargs...)
+# The functions of a module are named by the name of the function (`fix_name`). With `demangle = true` those are the names that Julia has: two methods of one function (or two functions that have one name) would be
+# two functions of the same name in the module, which LLVM refuses (as an error of the linker, which does not say which entry points they are), so the entry points are to be given functions of their own.
+# With `demangle = false` the name is `julia_`, the name of the function, and the types of the arguments (`julia_my_add_Int64_Int64`, `julia_my_add_hello_struct`, `julia_main`), always, so that it does not
+# change when methods are added or redefined; and where that is not enough (the same types from two modules, or a name that is very long) the names are numbered, in the order that the methods were defined (the oldest
+# first: `..._1`, `..._2`). This gives the names without `julia_`.
+function entry_names(funcs; demangle::Bool = true)
+    base = String[fix_name(f) for (f, _) in funcs]
+    if demangle
+        for name in unique(base)
+            group = findall(==(name), base)
+            length(group) > 1 || continue
+            throw(ArgumentError("more than one entry point is named `$name` ($(describe_entries([funcs[i] for i in group]))): with `demangle = true` the name of an entry point is the name of its function, whatever the types of the arguments, " *
+                                "so each needs a function of its own (for example `$(name)_int(a, b) = $name(a, b)` and `$(name)_struct(s) = $name(s)`, and these as the entry points); " *
+                                "with `demangle = false` the names have the types of the arguments: `julia_$(name)_Int64_Int64`, ..."))
+        end
+        return base
+    end
+    names = String[add_suffix(name, argument_suffix(tt)) for (name, (_, tt)) in zip(base, funcs)]
+    # (what the types do not tell apart, or what is too long, is numbered: the oldest method first, and in the order that they are given in for those that are as old)
+    for suffixed in unique(names)
+        same = findall(==(suffixed), names)
+        (length(same) > 1 || length(suffixed) > 120) || continue
+        for (rank, i) in enumerate(sort(same; by = i -> (definition_world(funcs[i]...), i)))
+            names[i] = string(base[i], "_", rank)
+        end
+    end
+    length(unique(names)) == length(names) || throw(ArgumentError("the names of the entry points made from the types of their arguments are not all different ($(join(names, ", "))): one of the functions has a name like another's with a suffix"))
+    return names
+end
+
+# the types of the arguments as part of a name: `Int64_Int64`, `Vector_Int64`, `Ptr_Ptr_UInt8`, and nothing for a function that takes none
+add_suffix(name, suffix) = isempty(suffix) ? name : string(name, "_", suffix)
+function argument_suffix(tt)
+    types = Base.to_tuple_type(tt).parameters
+    isempty(types) && return ""
+    parts = map(types) do T
+        text = replace(string(T), r"(?:[A-Za-z_]\w*\.)+" => "") # (without the modules: `Main.hello_struct`)
+        text = replace(fix_name(text), r"_+" => "_")
+        strip(text, '_')
+    end
+    return join(parts, "_")
+end
+
+describe_entries(entries) = join(("$(nameof(f))$(tt isa Tuple ? tt : (tt,))" for (f, tt) in entries), " and ")
+
+# the world in which the method that is called for these types was defined (later than all that is not a method of Julia code, if there is none)
+function definition_world(f, tt)
     try
-        for (f, tt) in rest
+        return Base.which(f, Base.to_tuple_type(tt)).primary_world
+    catch
+        return typemax(UInt)
+    end
+end
+
+function compile_llvm_module(funcs::Union{Array,Tuple}; kwargs...)
+    names = entry_names(funcs; demangle = get(kwargs, :demangle, true))
+    (f, tt), rest... = funcs
+    mod = compile_llvm_module(f, tt, names[1]; kwargs...)
+    try
+        for ((f, tt), name) in zip(rest, names[2:end])
             # consumes the module, also when linking fails
-            link!(mod, compile_llvm_module(f, tt; kwargs...))
+            link!(mod, compile_llvm_module(f, tt, name; kwargs...))
         end
         run!(MergeFunctionsPass(), mod)
     catch
@@ -548,15 +613,22 @@ Returns the directory and the path of the file that was written: `filenamebase.o
 `target` is the [`StaticTarget`](@ref) that the code is made for, which can be one that the host cannot run (see its documentation: the code is then made for the host, retargeted, and the object is made by Julia's LLVM
 if it has the code generator for the target, and else by the target's `llc`; an error says so if neither can). The default is the native target.
 
-If `demangle` is set to `false`, compiled function names are prepended with "julia_".
+If `demangle` is set to `false`, compiled function names are prefixed with "julia_", 
+and suffixed with their argument types, if any (`julia_f_Int64_Int64`, `julia_f_Float64`, `julia_main`). 
+In the event of any remaining collisions, names are further suffixed with a number, in order of method age.
 
-If `emit_llvm_only` is set, the LLVM IR (as text, `.ll`) is written in place of the object, for a compiler that makes the object (see [`generate_ir`](@ref), which returns the text instead).
+If `emit_llvm_only` is set, the LLVM IR (`.ll` file) is written in place of the object, 
+for a compiler that makes the object (see [`generate_ir`](@ref)).
 
 If `main_wrapper` is the name of one of the functions, the object will be given a `main` that calls it,
-possibly preceded by any code added by `main_prologue(builder, mod)`. The builtins that the toolchain of the target asks for (`__udivti3`, ...) are added to the module (see [`add_builtins!`](@ref)).
+possibly preceded by any code added by `main_prologue(builder, mod)`. 
 
-`llvm_postprocess(mod)`, if given, is called on the module of each function as soon as it is generated (before its pointers and runtime calls are located, it is retargeted, and the modules are combined). `llvm_finalize(mod)`
-is called once on the whole module, when it is complete (the modules combined, and the `main` and the builtins added) and just before the code is emitted.
+The builtins that the toolchain of the target asks for (e.g., `__udivti3`, ...) are also added to the module (see [`add_builtins!`](@ref)).
+
+`llvm_postprocess(mod)`, if given, is called on the module of each function as soon as it is generated 
+(before its pointers and runtime calls are located, it is retargeted, and the modules are combined). 
+Similarly, `llvm_finalize(mod)` is called once on the whole module, when it is complete 
+(the modules combined, and the `main` and the builtins added) and just before the code is emitted.
 
 ### Examples
 ```

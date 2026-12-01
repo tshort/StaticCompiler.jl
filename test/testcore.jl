@@ -21,7 +21,7 @@ fib(n) = n <= 1 ? n : fib(n - 1) + fib(n - 2) # This needs to be defined globall
     # As above, but without demangling
     filepath = compile_shlib(fib, (Int,), workdir, name, demangle=false)
     ptr = Libdl.dlopen(filepath, Libdl.RTLD_LOCAL)
-    fptr = Libdl.dlsym(ptr, "julia_"*name)
+    fptr = Libdl.dlsym(ptr, "julia_fib_Int64") # (the name of the function and the types of its arguments)
     @test fptr != C_NULL
     @test ccall(fptr, Int, (Int,), 10) == 55
     Libdl.dlclose(ptr)
@@ -500,4 +500,35 @@ end
     extra_main(argc::Int, argv::Ptr{Ptr{UInt8}}) = ccall("extern static_compiler_extra", llvmcall, Int32, ()) % Int
     exe = compile_executable(extra_main, (Int, Ptr{Ptr{UInt8}}), mktempdir(), "extra_main"; cflags = `$extra_o`, llvm_to_clang = false)
     @test run(ignorestatus(`$exe`)).exitcode == 7
+end
+
+# two entry points of one name (methods of one function): an error that says so with `demangle = true`, and numbered names, the oldest method first, with `demangle = false`
+struct NameClashPair; a::Int; b::Int; end
+name_clash(a, b) = a + b
+name_clash(s::NameClashPair) = s.a + s.b
+name_clash(a, b, c) = a + b + c
+name_clash_int(a, b) = name_clash(a, b)
+name_clash_pair(s) = name_clash(s)
+@testset "Entry points of one name" begin
+    entries = ((name_clash, Tuple{NameClashPair}), (name_clash, Tuple{Int,Int,Int}), (name_clash, Tuple{Int,Int}))
+    err = try StaticCompiler.generate_obj(entries, mktempdir(), "clash"; demangle = true); nothing catch e e end
+    @test err isa ArgumentError && occursin("more than one entry point is named `name_clash`", err.msg) && occursin("demangle = false", err.msg)
+    # (the names have the types, whatever the order that the methods were defined or are given in)
+    @test StaticCompiler.entry_names(entries; demangle = false) == ["name_clash_NameClashPair", "name_clash_Int64_Int64_Int64", "name_clash_Int64_Int64"]
+    @test StaticCompiler.entry_names(reverse(entries); demangle = false) == reverse(StaticCompiler.entry_names(entries; demangle = false))
+    @test StaticCompiler.argument_suffix(()) == "" && StaticCompiler.argument_suffix(Tuple{Vector{Int},Ptr{Ptr{UInt8}}}) == "Vector_Int64_Ptr_Ptr_UInt8"
+    # (what the types do not tell apart is numbered, the oldest method first)
+    @test StaticCompiler.entry_names(((name_clash, Tuple{Int,Int}), (name_clash, Tuple{Int,Int})); demangle = false) == ["name_clash_1", "name_clash_2"]
+    ir = StaticCompiler.generate_ir(entries; demangle = false)
+    @test occursin(r"define [^\n]*@julia_name_clash_Int64_Int64\(i64[^,\n]*, i64[^,\n)]*\)", ir) # (the method of two numbers)
+    @test count(r"define [^\n]*@julia_name_clash_\w+\(", ir) == 3
+    # a function of its own for each is as good
+    _, obj = StaticCompiler.generate_obj(((name_clash_int, Tuple{Int,Int}), (name_clash_pair, Tuple{NameClashPair})), mktempdir(), "noclash")
+    @test isfile(obj)
+    # (with `demangle = false` the types are in every name, also of an entry point that is alone: `julia_`, the function, and the types if it has arguments)
+    @test StaticCompiler.entry_names(((name_clash_int, Tuple{Int,Int}),); demangle = false) == ["name_clash_int_Int64_Int64"]
+    @test StaticCompiler.entry_names(((name_clash_int, ()),); demangle = false) == ["name_clash_int"] # (nothing for a function that takes no arguments)
+    @test occursin("@julia_name_clash_int_Int64_Int64(", string(StaticCompiler.static_llvm_module(name_clash_int, Tuple{Int,Int}; demangle = false)))
+    # (one entry point, or names that differ, are as they were)
+    @test StaticCompiler.entry_names(((name_clash_int, Tuple{Int,Int}), (name_clash_pair, Tuple{NameClashPair})); demangle = true) == ["name_clash_int", "name_clash_pair"]
 end
