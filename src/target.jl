@@ -33,7 +33,7 @@ does not behave as expected.
 
 **Retargeting.** Julia's code generation makes the IR for the `machine` of the target, unless the target is retargeted. If the target is not the host's (`retarget = true`, or `retarget = host`, a `StaticTarget` whose machine is
 the one to make the IR for; and always where Julia's LLVM has no code generator for the target: x86-64 on a build of Julia that has only AArch64 and WebAssembly, say), the IR is made for the host and then given the target's triple, without
-the host's CPU or features (see [`retarget!`](@ref)): IR can be made for it (`generate_ir`, `emit_llvm_only = true`, `llvm_to_clang = true`), and the object is made by the code generator of Julia's LLVM if it has one for the triple, else by the external `llc`
+the host's CPU or features (see [`retarget!`](@ref)): IR can be made for it (`generate_ir`, `llvm_to_clang = true`), and the object is made by the code generator of Julia's LLVM if it has one for the triple, else by the external `llc`
 (a `Cmd` or a path, of the LLVM version that Julia has), or `clang`.
 
 The fields can be set (`set_compiler!`, `set_toolchain!`, `set_runtime!`), and the copy constructor makes a changed copy, which leaves the original as it was: `StaticTarget(target; toolchain = CCToolchain("/opt/homebrew/bin/aarch64-unknown-linux-gnu-gcc"))`.

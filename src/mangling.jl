@@ -66,24 +66,6 @@ function definition_world(f, tt)
     end
 end
 
-function compile_llvm_module(funcs::Union{Array,Tuple}; kwargs...)
-    names = entry_names(funcs; demangle = get(kwargs, :demangle, true), target = get(kwargs, :target, nothing))
-    (f, tt), rest... = funcs
-    mod = compile_llvm_module(f, tt; kwargs..., symbol = names[1])
-    try
-        for ((f, tt), name) in zip(rest, names[2:end])
-            # consumes the module, also when linking fails
-            link!(mod, compile_llvm_module(f, tt; kwargs..., symbol = name))
-        end
-        run!(MergeFunctionsPass(), mod)
-    catch
-        dispose(mod)
-        rethrow()
-    end
-    return mod
-end
-
-
 # Itanium C++ ABI names for entry points (`demangle = :itanium`): `my_add(Int, Int)` is `_Z6my_addll`, which `c++filt` reads as `my_add(long, long)` and a C++ program that declares
 # `long my_add(long, long)` links to. https://itanium-cxx-abi.github.io/cxx-abi/abi.html#mangling
 #

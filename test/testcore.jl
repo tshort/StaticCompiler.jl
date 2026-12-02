@@ -9,7 +9,7 @@ fib(n) = n <= 1 ? n : fib(n - 1) + fib(n - 2) # This needs to be defined globall
 
     #Compile dylib
     name = string(nameof(fib)) # repr(fib)
-    filepath = compile_shlib(fib, (Int,), workdir, name, demangle=true)
+    filepath = compile_shlib(fib, (Int,), workdir, demangle=true)
     @test occursin("fib.$(Libdl.dlext)", filepath)
     # Open dylib manually
     ptr = Libdl.dlopen(filepath, Libdl.RTLD_LOCAL)
@@ -19,7 +19,7 @@ fib(n) = n <= 1 ? n : fib(n - 1) + fib(n - 2) # This needs to be defined globall
     Libdl.dlclose(ptr)
 
     # As above, but without demangling
-    filepath = compile_shlib(fib, (Int,), workdir, name, demangle=false)
+    filepath = compile_shlib(fib, (Int,), workdir, demangle=false)
     ptr = Libdl.dlopen(filepath, Libdl.RTLD_LOCAL)
     fptr = Libdl.dlsym(ptr, "julia_fib_Int64") # (the name of the function and the types of its arguments)
     @test fptr != C_NULL
@@ -182,7 +182,7 @@ end
 @testset "LLVM IR as text" begin
     ir = StaticCompiler.generate_ir(fib, Tuple{Int})
     @test ir isa String && occursin("define", ir) && occursin("fib", ir) && occursin("target triple", ir)
-    path, ir_path = StaticCompiler.generate_obj(((fib, Tuple{Int}),), mktempdir(), "fibir"; emit_llvm_only = true)
+    ir_path = StaticCompiler.generate_ir(((fib, Tuple{Int}),), mktempdir(), "fibir")
     @test isfile(ir_path) && occursin("define", read(ir_path, String))
 end
 
@@ -195,12 +195,12 @@ end
     @test occursin("target triple = \"$triple\"", ir) && !occursin("target datalayout", ir) && !occursin("target-cpu", ir) && !occursin("target-features", ir)
     # (an object is made if Julia's LLVM has the code generator, and is refused if it has not and no `llc` is given)
     if StaticCompiler.julia_llvm_has(triple)
-        _, obj = StaticCompiler.generate_obj(((fib, Tuple{Int}),), mktempdir(), "fibobj"; target = ir_target)
+        obj = StaticCompiler.generate_obj(((fib, Tuple{Int}),), mktempdir(), "fibobj"; target = ir_target)
         @test read(obj, 4) == UInt8[0x7f, 0x45, 0x4c, 0x46] # ELF
     else
         @test_throws ArgumentError StaticCompiler.generate_obj(((fib, Tuple{Int}),), mktempdir(), "fibobj"; target = ir_target)
     end
-    path, ir_path = StaticCompiler.generate_obj(((fib, Tuple{Int}),), mktempdir(), "fibir"; target = ir_target, emit_llvm_only = true)
+    ir_path = StaticCompiler.generate_ir(((fib, Tuple{Int}),), mktempdir(), "fibir"; target = ir_target)
     @test occursin("target triple = \"$triple\"", read(ir_path, String))
     # the host's own target is untouched
     host = StaticCompiler.StaticTarget()
@@ -255,13 +255,12 @@ end
     # `main` made in IR: the executable runs without a C wrapper
     dir = mktempdir()
     hello_main(argc::Int, argv::Ptr{Ptr{UInt8}}) = (argc + 41) % Int
-    # (made and linked as the library does for the host: as IR where the host needs it, as on Windows)
-    _, obj = StaticCompiler.generate_obj(((hello_main, Tuple{Int,Ptr{Ptr{UInt8}}}),), dir, "hm"; main_wrapper = "hello_main", emit_llvm_only = StaticCompiler.needs_ir(host))
     ir = StaticCompiler.generate_ir(((hello_main, Tuple{Int,Ptr{Ptr{UInt8}}}),); main_wrapper = "hello_main")
     @test occursin(r"define i32 @main\(i32", ir)
+    ir_path = StaticCompiler.generate_ir(((hello_main, Tuple{Int,Ptr{Ptr{UInt8}}}),), dir, "hm"; main_wrapper = "hello_main")
     driver = StaticCompiler.toolchain(host)
     exe = joinpath(dir, StaticCompiler.output_name(driver, host, "hm_exe"))
-    StaticCompiler.link(driver, host, [obj], exe; entry = nothing) # (`main` is in the object)
+    StaticCompiler.link(driver, host, [ir_path], exe; entry = nothing) # (`main` is in the object)
     @test run(ignorestatus(`$exe`)).exitcode == 42 # (argc is 1)
     @test_throws ArgumentError StaticCompiler.generate_ir(((hello_main, Tuple{Int,Ptr{Ptr{UInt8}}}),); main_wrapper = "nothing_here")
 
@@ -272,7 +271,7 @@ end
     @test endswith(wasm_path, "wasm_main.wasm") && read(wasm_path, 4) == UInt8[0x00, 0x61, 0x73, 0x6d]
     linux = StaticCompiler.StaticTarget("aarch64-unknown-linux-gnu"; toolchain = StaticCompiler.LLDToolchain(:gnu))
     @test_throws ArgumentError compile_executable(wasm_main, (Int, Ptr{Ptr{UInt8}}), mktempdir(), "no_sysroot"; target = linux) # (the C library is the target's: `sysroot`)
-    @test_throws ArgumentError StaticCompiler.link(StaticCompiler.LLDToolchain(:gnu; sysroot = mktempdir()), linux, [obj], joinpath(dir, "x"); entry = "main") # (a sysroot that has no `crt1.o`)
+    @test_throws ArgumentError StaticCompiler.link(StaticCompiler.LLDToolchain(:gnu; sysroot = mktempdir()), linux, [ir_path], joinpath(dir, "x"); entry = "main") # (a sysroot that has no `crt1.o`)
     @test_throws ArgumentError StaticCompiler.link(StaticCompiler.LLDToolchain(:wasm), wasm, [joinpath(dir, "a.ll")], joinpath(dir, "x")) # (`lld` links objects, not IR)
 end
 
@@ -455,7 +454,7 @@ end
         t = StaticCompiler.StaticTarget(triple)
         @test StaticCompiler.target_triple(t) == "$arch-w64-windows-gnu" && StaticCompiler.iswindows(t)
         win_main(argc::Int, argv::Ptr{Ptr{UInt8}}) = (argc + 41) % Int
-        _, obj = StaticCompiler.generate_obj(((win_main, Tuple{Int,Ptr{Ptr{UInt8}}}),), mktempdir(), "o"; target = t, main_wrapper = "win_main")
+        obj = StaticCompiler.generate_obj(((win_main, Tuple{Int,Ptr{Ptr{UInt8}}}),), mktempdir(), "o"; target = t, main_wrapper = "win_main")
         head = read(obj, 2)
         @test head != UInt8[0x7f, 0x45] && head == (arch == "x86_64" ? UInt8[0x64, 0x86] : UInt8[0x64, 0xaa])
     end
@@ -489,7 +488,7 @@ end
     end
     @test finalized[] == 2
     # (and without a prologue the program is what it was: the entry point's value is its status)
-    exe = compile_executable(hook_main, (Int, Ptr{Ptr{UInt8}}), mktempdir(), "hook_main"; filename = "hook_main2")
+    exe = compile_executable(hook_main, (Int, Ptr{Ptr{UInt8}}), mktempdir(), "hook_main2")
     @test run(ignorestatus(`$exe`)).exitcode == 0
     # objects in `cflags` are linked with the program
     dir = mktempdir()
@@ -523,7 +522,7 @@ name_clash_pair(s) = name_clash(s)
     @test occursin(r"define [^\n]*@julia_name_clash_Int64_Int64\(i64[^,\n]*, i64[^,\n)]*\)", ir) # (the method of two numbers)
     @test count(r"define [^\n]*@julia_name_clash_\w+\(", ir) == 3
     # a function of its own for each is as good
-    _, obj = StaticCompiler.generate_obj(((name_clash_int, Tuple{Int,Int}), (name_clash_pair, Tuple{NameClashPair})), mktempdir(), "noclash")
+    obj = StaticCompiler.generate_obj(((name_clash_int, Tuple{Int,Int}), (name_clash_pair, Tuple{NameClashPair})), mktempdir(), "noclash")
     @test isfile(obj)
     # (with `demangle = false` the types are in every name, also of an entry point that is alone: `julia_`, the function, and the types if it has arguments)
     @test StaticCompiler.entry_names(((name_clash_int, Tuple{Int,Int}),); demangle = false) == ["julia_name_clash_int_Int64_Int64"]
@@ -567,7 +566,7 @@ itanium_many(a...) = 1
     entries = ((itanium_add, (Int, Int)), (itanium_add, (ItaniumPoint,)))
     expected = StaticCompiler.entry_names(entries; demangle = :itanium, target = StaticCompiler.StaticTarget())
     @test expected == [Sys.iswindows() ? "_Z11itanium_addxx" : "_Z11itanium_addll", "_Z11itanium_add12ItaniumPoint"]
-    _, obj = StaticCompiler.generate_obj(entries, mktempdir(), "itanium"; demangle = :itanium)
+    obj = StaticCompiler.generate_obj(entries, mktempdir(), "itanium"; demangle = :itanium)
     bytes = String(read(obj))
     @test all(name -> occursin(name, bytes), expected)
     @test_throws ArgumentError StaticCompiler.entry_names(((itanium_add, (Int, Int)),); demangle = :nope)

@@ -170,7 +170,7 @@ check_retargeted(target::StaticTarget) = is_retargeted(target) || throw(Argument
 # Emit the object file via `llc`, if it has a code generator that Julia's LLVM has not
 function emit_object_llc(ir::AbstractString, target::StaticTarget)
     m = target.machine
-    isnothing(target.llc) && throw(ArgumentError("no object can be made for $(m.triple): Julia's LLVM has no code generator for it, and no `llc` is given (`StaticTarget(...; llc = ...)`, of the LLVM version that Julia has, with the code generator for it). The IR can be made (`generate_ir`, `emit_llvm_only = true`)"))
+    isnothing(target.llc) && throw(ArgumentError("No object can be made for $(m.triple): Julia's LLVM has no code generator for it, and no `llc` is given (`StaticTarget(...; llc = ...)`) with which to compile LLVM IR"))
     mktempdir() do dir
         ll, obj = joinpath(dir, "module.ll"), joinpath(dir, "module.o")
         write(ll, ir)
