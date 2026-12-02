@@ -123,9 +123,8 @@ function add_main_wrapper!(mod::LLVM.Module, entry::AbstractString, target::Stat
 end
 
 # Export the compiled entry points from a Windows DLL
-function add_dllexport!(mod::LLVM.Module, funcs; demangle=true)
-    for (f, _) in funcs
-        name_f = (demangle ? "" : "julia_") * fix_name(f)
+function add_dllexport!(mod::LLVM.Module, funcs; demangle=true, target=nothing)
+    for name_f in compiled_names(funcs; demangle, target)
         llvmf = get(mod.functions, name_f, nothing)
         if llvmf !== nothing && !isdeclaration(llvmf)
             llvmf.dllstorage = LLVM.DLLStorageClass.Export
@@ -171,7 +170,7 @@ check_retargeted(target::StaticTarget) = is_retargeted(target) || throw(Argument
 # Emit the object file via `llc`, if it has a code generator that Julia's LLVM has not
 function emit_object_llc(ir::AbstractString, target::StaticTarget)
     m = target.machine
-    isnothing(target.llc) && throw(ArgumentError("no object can be made for $(m.triple): Julia's LLVM has no code generator for it, and no `llc` is given (`StaticTarget(...; llc = ...)`, of the LLVM version that Julia has, with the code generator for it). The IR can be made (`generate_ir`, `emit_llvm_only = true`)"))
+    isnothing(target.llc) && throw(ArgumentError("No object can be made for $(m.triple): Julia's LLVM has no code generator for it, and no `llc` is given (`StaticTarget(...; llc = ...)`) with which to compile LLVM IR"))
     mktempdir() do dir
         ll, obj = joinpath(dir, "module.ll"), joinpath(dir, "module.o")
         write(ll, ir)

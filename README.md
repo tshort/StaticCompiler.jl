@@ -59,7 +59,7 @@ For an [`LLDToolchain`](@ref), supported target flavors include:
 * `:darwin` for macOS
 * `:mingw` for Windows
 * `:wasm` for WebAssembly
-Julia's LLVM contains the code generators for its own architecture and for WebAssembly only. For any other architecture, the IR can be made (`emit_llvm_only = true`), and `StaticTarget(...; llc = "/path/to/llc")` makes the object with an `llc` that has the desired backend for the same LLVM version.
+Julia's LLVM contains the code generators for its own architecture and for WebAssembly only. For any other architecture, the IR can be made (`llvm_to_clang = true` / `generate_ir`), and `StaticTarget(...; llc = "/path/to/llc")` makes the object with an `llc` that has the desired backend for the same LLVM version.
 
 The [`cross-matrix.yml`](.github/workflows/cross-matrix.yml) CI workfoow tests cross-compilation to and from Linux (x86-64 and AArch64), macOS, and Windows.
 

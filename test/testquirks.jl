@@ -46,7 +46,7 @@ quirk_error(argc::Int, argv::Ptr{Ptr{UInt8}}) = (argc > 0 && error("bad"); 0)
              (quirk_floor, (Float64,)), (quirk_ceil, (Float64,)), (quirk_u8, (Float64,)),
              (quirk_i32, (Float32,)), (quirk_acos, (Float64,)), (quirk_char, (Int,)),
              (quirk_rational, (Int, Int))]
-    path = compile_shlib(funcs, workdir; filename="libquirks")
+    path = compile_shlib(funcs, workdir, "libquirks")
     lib = Libdl.dlopen(path, Libdl.RTLD_LOCAL)
     sym(f) = Libdl.dlsym(lib, string(nameof(f)))
 

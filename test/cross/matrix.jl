@@ -51,7 +51,7 @@ for (triple, make_toolchain) in TARGETS
     # the object: by Julia's LLVM if it has the code generator, or by `llc`
     object = !SC.can_emit_object(target) ? "no code generator (needs an `llc`)" : status() do
         dir = mktempdir()
-        _, obj = SC.generate_obj(((matrix_main, Tuple{Int,Ptr{Ptr{UInt8}}}),), dir, "matrix_main"; target, main_wrapper = "matrix_main")
+        obj = SC.generate_obj(((matrix_main, Tuple{Int,Ptr{Ptr{UInt8}}}),), dir, "matrix_main"; target, main_wrapper = "matrix_main")
         filesize(obj) > 100 || error("the object is empty")
     end
     println("   object: ", object)
