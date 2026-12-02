@@ -83,7 +83,7 @@ julia> using StaticCompiler, Glibc_jll, Pkg # (Glibc_jll and Pkg fetch the C lib
 
 julia> target = StaticTarget("aarch64-unknown-linux-gnu"; retarget = true, toolchain = LLDToolchain(:gnu; sysroot = StaticCompiler.glibc_sysroot("aarch64-unknown-linux-gnu")));
 
-julia> compile_executable(hello, (), "./", "hello"; filename = "hello_aarch64", target)
+julia> compile_executable(hello, (), "./",  "hello_aarch64"; target)
 ```
 
 The toolchain can be either a [`CCToolchain`](https://github.com/tshort/StaticCompiler.jl/blob/master/@ref) specifying a C compiler, or an [`LLDToolchain`](https://github.com/tshort/StaticCompiler.jl/blob/master/@ref) object specifying an LLVM `lld` to be used (flavors include `:gnu` for Linux, `:darwin` for macOS, `:mingw` for Windows, and `:wasm` for WebAssembly). Julia's LLVM contains the code generators for its own architecture and for WebAssembly only. For any other architecture, the IR can be made (`emit_llvm_only = true`), and `StaticTarget(...; llc = "/path/to/llc")` makes the object with an `llc` that has the desired backend for the same LLVM version.

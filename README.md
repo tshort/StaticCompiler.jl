@@ -50,7 +50,7 @@ julia> using StaticCompiler, Glibc_jll, Pkg # (Glibc_jll and Pkg fetch the C lib
 
 julia> target = StaticTarget("aarch64-unknown-linux-gnu"; retarget = true, toolchain = LLDToolchain(:gnu; sysroot = StaticCompiler.glibc_sysroot("aarch64-unknown-linux-gnu")));
 
-julia> compile_executable(hello, (), "./", "hello"; filename = "hello_aarch64", target)
+julia> compile_executable(hello, (), "./", "hello_aarch64"; target)
 ```
 
 The toolchain can be either a [`CCToolchain`](@ref) specifying a C compiler, or an [`LLDToolchain`](@ref) object specifying an LLVM `lld` to be used.
