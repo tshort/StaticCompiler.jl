@@ -3,7 +3,7 @@
 # * `false`, `julia_`, the name of the function, and the types of its arguments (`julia_my_add_Int64_Int64`, `julia_main`); 
 # * `:itanium`, the names that a C++ compiler makes (`_Z6my_addll`, see below).
 # Two entry points of one name would be two functions of the same name in the module, which LLVM refuses (as an error of the linker, which does not say which entry points they are). 
-function entry_names(funcs; demangle::Union{Bool,Symbol} = true, target = nothing)
+function compiled_names(funcs; demangle::Union{Bool,Symbol} = true, target = nothing)
     demangle in (true, false, :itanium) || throw(ArgumentError("`demangle` is `true`, `false` or `:itanium`, not `$(repr(demangle))`"))
     base = String[fix_name(f) for (f, _) in funcs]
     if demangle === :itanium

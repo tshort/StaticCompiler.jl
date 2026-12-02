@@ -124,7 +124,7 @@ end
 
 # Export the compiled entry points from a Windows DLL
 function add_dllexport!(mod::LLVM.Module, funcs; demangle=true, target=nothing)
-    for name_f in entry_names(funcs; demangle, target)
+    for name_f in compiled_names(funcs; demangle, target)
         llvmf = get(mod.functions, name_f, nothing)
         if llvmf !== nothing && !isdeclaration(llvmf)
             llvmf.dllstorage = LLVM.DLLStorageClass.Export

@@ -9,7 +9,7 @@ using StaticTools: @symbolcall, @c_str, println
 using Base: BinaryPlatforms.Platform, BinaryPlatforms.HostPlatform
 using Base: BinaryPlatforms.arch, BinaryPlatforms.os_str, BinaryPlatforms.libc_str
 export compile_shlib, compile_executable
-export static_code_llvm, static_code_typed, static_code_native, static_llvm_module
+export static_code_llvm, static_code_typed, static_code_native, static_llvm_module, compiled_names
 export @device_override, @print_and_throw
 export StaticTarget, CCToolchain, LLDToolchain
 
@@ -294,7 +294,7 @@ function generate_executable(funcs::Union{Array,Tuple}, path::String=tempname(),
 
     # Prepare objects or (if llvm_to_clang is set) IR. A linker that is not a compiler driver is given an object that has a `main`, and so is a driver when
     # `main_prologue` asks for code to run first, which the `main` of the object has (the driver would be given a `main` of its own, with nothing before the entry point)
-    fn = first(entry_names(funcs; demangle, target))
+    fn = first(compiled_names(funcs; demangle, target))
     main_wrapper = !(tc isa CCToolchain) || !isnothing(main_prologue) ? fn : nothing
     entry = isnothing(main_wrapper) ? fn : nothing
     obj_or_ir_path = if llvm_to_clang
@@ -444,7 +444,7 @@ end
 
 # compile to a module in the active (Julia) context, which must outlive the module
 function compile_llvm_module(funcs::Union{Array,Tuple}; kwargs...)
-    names = entry_names(funcs; demangle = get(kwargs, :demangle, true), target = get(kwargs, :target, nothing))
+    names = compiled_names(funcs; demangle = get(kwargs, :demangle, true), target = get(kwargs, :target, nothing))
     (f, tt), rest... = funcs
     mod = compile_llvm_module(f, tt; kwargs..., symbol = names[1])
     try
@@ -470,9 +470,9 @@ function compile_llvm_module(f, tt, name=nothing;
         symbol=nothing,
         kwargs...,
     )
-    # (`symbol` is the name in the object, which `entry_names` made; or the name that was given, with `julia_` before it if `demangle` is `false`; or the name that `demangle` says, of the function and its types)
+    # (`symbol` is the name in the object, which `compiled_names` made; or the name that was given, with `julia_` before it if `demangle` is `false`; or the name that `demangle` says, of the function and its types)
     if symbol === nothing
-        symbol = name === nothing ? only(entry_names(((f, tt),); demangle, target)) : demangle === false ? "julia_" * name : name
+        symbol = name === nothing ? only(compiled_names(((f, tt),); demangle, target)) : demangle === false ? "julia_" * name : name
     end
     name = symbol
     job = static_job(f, tt; name, target, strip, only_entry, validate, libraries, kwargs...)
