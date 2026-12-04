@@ -27,14 +27,14 @@ fix_name(s) = String(GPUCompiler.safe_name(s))
 include("mangling.jl")
 
 # Check that `f(types...)` is compilable to a native entry point, returning the tuple type of `types`
-function check_signature(f, types; target::StaticTarget=StaticTarget(), kwargs...)
+function check_signature(f, types; target::StaticTarget=StaticTarget(), allow_void::Bool=false, kwargs...)
     tt = Base.to_tuple_type(types)
     isconcretetype(tt) || error("input type signature `$types` is not concrete")
 
     rt = last(only(static_code_typed(f, tt; target, kwargs...)))
     isconcretetype(rt) || error("`$f$types` did not infer to a concrete type. Got `$rt`")
-    nativetype = isprimitivetype(rt) || isa(rt, Ptr)
-    nativetype || @warn "Return type `$rt` of `$f$types` does not appear to be a native type. Consider returning only a single value of a native machine type (i.e., a single float, int/uint, bool, or pointer). \n\nIgnoring this warning may result in Undefined Behavior!"
+    nativetype = isprimitivetype(rt) || rt <: Ptr || (allow_void && rt === Nothing) # A shlib call may return void, but an executable should not
+    nativetype || @warn "Return type `$rt` of `$f$types` does not appear to be a native type. Consider returning only a single value of a native machine type (i.e., a single float, int/uint, bool, or pointer). \n\nIgnoring this warning may result in Undefined Behavior unless you know exactly what you are doing!"
     return tt
 end
 
@@ -139,7 +139,7 @@ function compile_executable(funcs::Union{Array,Tuple}, path::String=pwd(), filen
     )
 
     (f, types) = first(funcs)
-    tt = check_signature(f, types; target, kwargs...)
+    tt = check_signature(f, types; target, allow_void=false, kwargs...)
     isexecutableargtype = tt == Tuple{} || tt == Tuple{Int, Ptr{Ptr{UInt8}}}
     isexecutableargtype || @warn "input type signature $types should be either `()` or `(Int, Ptr{Ptr{UInt8}})` for standard executables"
 
@@ -208,7 +208,7 @@ function compile_shlib(funcs::Union{Array,Tuple}, path::String=pwd(), filename::
         kwargs...
     )
     for (f, types) in funcs
-        check_signature(f, types; target, kwargs...)
+        check_signature(f, types; target, allow_void=true, kwargs...)
     end
 
     generate_shlib(funcs, path, filename; target, demangle, cc, cflags, llvm_to_clang, llvm_postprocess, llvm_finalize, kwargs...)

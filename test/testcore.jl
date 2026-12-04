@@ -27,6 +27,24 @@ fib(n) = n <= 1 ? n : fib(n - 1) + fib(n - 2) # This needs to be defined globall
     Libdl.dlclose(ptr)
 end
 
+returns_nothing_lib(p::Ptr{Int}) = (unsafe_store!(p, 7); nothing)
+returns_pointer_lib(p::Ptr{Int}) = p
+returns_tuple_lib(n::Int) = (n, n)
+
+@testset "Return types of the functions of a library" begin
+    # `nothing` is `void` in C, and a pointer is a pointer: no warning of them
+    funcs = [(returns_nothing_lib, (Ptr{Int},)), (returns_pointer_lib, (Ptr{Int},))]
+    lib = @test_logs min_level=Base.CoreLogging.Warn compile_shlib(funcs, mktempdir())
+    Libdl.dlopen(lib) do handle
+        x = Ref(0)
+        ccall(Libdl.dlsym(handle, :returns_nothing_lib), Cvoid, (Ptr{Int},), x)
+        @test x[] == 7
+    end
+    # what C has no like return of is warned of, and so is `nothing` from the entry point of an executable, whose result is the exit status
+    @test_logs (:warn, r"native type") match_mode=:any StaticCompiler.check_signature(returns_tuple_lib, (Int,); allow_void=true)
+    @test_logs (:warn, r"native type") match_mode=:any StaticCompiler.check_signature(returns_nothing_lib, (Ptr{Int},))
+end
+
 @testset "Standalone Executables" begin
     # Minimal test with no `llvmcall`
     @inline function foo()
