@@ -65,7 +65,7 @@ The [`cross-matrix.yml`](.github/workflows/cross-matrix.yml) CI workfoow tests c
 
 ### Method overlays
 
-Sometimes, a julia function you want to statically compile will do things (such as throwing errors) that aren't supported natively by StaticCompiler. One tool provided for working around this is the `@device_override` macro which lets you swap out a method, but only inside of a StaticCompiler.jl compilation context. For example:
+Sometimes, a julia function you want to statically compile will do things (such as throwing errors) that aren't supported natively by StaticCompiler. One tool provided for working around this is the `@override` macro which lets you swap out a method, but only inside of a StaticCompiler.jl compilation context. For example:
 
 ```julia
 julia> using Libdl, StaticCompiler
@@ -74,7 +74,7 @@ julia> f(x) = g(x) + 1;
 
 julia> g(x) = 2x
 
-julia> @device_override g(x::Int) = x - 10
+julia> @override g(x::Int) = x - 10
 
 julia> f(1) # Gives the expected answer in regular julia
 3
@@ -89,13 +89,13 @@ julia> dlopen(compile_shlib(f, (Int,), "./")) do lib
 Typically, errors should be overrided and replaced with `@print_and_throw`, which is StaticCompiler friendly, i.e.
 we define overrides such as
 ``` julia
-@device_override @noinline Base.Math.throw_complex_domainerror(f::Symbol, x) =
+@override @noinline Base.Math.throw_complex_domainerror(f::Symbol, x) =
     @print_and_throw c"This operation requires a complex input to return a complex result"
 ```
 
 If for some reason, you wish to use a different method table (defined with `Base.Experimental.@MethodTable` and `Base.Experimental.@overlay`) than the default one provided by StaticCompiler.jl, you can provide it to `compile_executable` and `compile_shlib` via a keyword argument `method_table`.
 
-`StaticCompiler.empty_table` is available as a method table with no overrides at all, if you do not wish to use StaticCompiler's `@device_override`s.Your own overrides can be added to a table of your own, or to this one, with `Base.Experimental.@overlay(StaticCompiler.empty_table, ...)`.
+`StaticCompiler.empty_table` is available as a method table with no overrides at all, if you do not wish to use StaticCompiler's `@override`s.Your own overrides can be added to a table of your own, or to this one, with `Base.Experimental.@overlay(StaticCompiler.empty_table, ...)`.
 
 ## Approach
 This package uses [GPUCompiler](https://github.com/JuliaGPU/GPUCompiler.jl) to generate code.
@@ -110,7 +110,7 @@ An external compiler amay be specified with a [`CCToolchain`](@ref) passed to [`
 ## Limitations
 
 * GC-tracked allocations and global variables do *not* work with `compile_executable` or `compile_shlib` without some replacement for Julia's GC machinery. This has some interesting consequences, including that all functions _within_ the function you want to compile must generally either be inlined or return only native types (otherwise Julia would have to allocate a place to put the results, which will fail).
-* Since error handling relies on libjulia, you can only throw errors from standalone-compiled (`compile_executable` / `compile_shlib`) code if an explicit overload has been defined for that particular error with `@device_override` (see [quirks.jl](src/quirks.jl)).
+* Since error handling relies on libjulia, you can only throw errors from standalone-compiled (`compile_executable` / `compile_shlib`) code if an explicit overload has been defined for that particular error with `@override` (see [overrides.jl](src/overrides.jl)).
 * Type instability. Type-unstable code cannot generally be statically compiled via this package.
 * Extra experimental on Windows, though tested in CI. Should work in WSL on Windows 10+.
 

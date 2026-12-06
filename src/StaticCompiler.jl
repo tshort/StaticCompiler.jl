@@ -10,12 +10,12 @@ using Base: BinaryPlatforms.Platform, BinaryPlatforms.HostPlatform
 using Base: BinaryPlatforms.arch, BinaryPlatforms.os_str, BinaryPlatforms.libc_str
 export compile_shlib, compile_executable
 export static_code_llvm, static_code_typed, static_code_native, static_llvm_module, compiled_names
-export @device_override, @print_and_throw
+export @override, @consistent_override, @device_override, @print_and_throw
 export StaticTarget, CCToolchain, LLDToolchain
 
 abstract type Toolchain end # (the field of `StaticTarget`; see toolchain.jl)
 
-include("quirks.jl")
+include("overrides.jl")
 include("target.jl")
 include("toolchain.jl")
 include("builtins.jl")

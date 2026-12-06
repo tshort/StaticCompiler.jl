@@ -1,5 +1,5 @@
 # Functions that can throw errors which need the Julia runtime to be thrown, unless StaticCompiler
-# overrides them (see src/quirks.jl). These need to be defined globally due to
+# overrides them (see src/overrides.jl). These need to be defined globally due to
 # https://github.com/JuliaLang/julia/issues/40990
 quirk_div(x::Int, y::Int) = div(x, y)
 quirk_rem(x::Int, y::Int) = rem(x, y)
@@ -46,7 +46,7 @@ quirk_error(argc::Int, argv::Ptr{Ptr{UInt8}}) = (argc > 0 && error("bad"); 0)
              (quirk_floor, (Float64,)), (quirk_ceil, (Float64,)), (quirk_u8, (Float64,)),
              (quirk_i32, (Float32,)), (quirk_acos, (Float64,)), (quirk_char, (Int,)),
              (quirk_rational, (Int, Int))]
-    path = compile_shlib(funcs, workdir, "libquirks")
+    path = compile_shlib(funcs, workdir, "liboverrides")
     lib = Libdl.dlopen(path, Libdl.RTLD_LOCAL)
     sym(f) = Libdl.dlsym(lib, string(nameof(f)))
 

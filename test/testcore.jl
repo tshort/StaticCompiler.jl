@@ -167,7 +167,7 @@ end
 
 end
 
-@device_override SubFoo.rand() = 2
+@override SubFoo.rand() = 2
 
 # Lets test having another method table around
 Base.Experimental.@MethodTable AnotherTable
@@ -182,6 +182,21 @@ Base.Experimental.@overlay AnotherTable SubFoo.rand() = 3
         fptr = Libdl.dlsym(lib, "f")
         @test @ccall($fptr()::Int) == 6
     end
+end
+
+module SubConsistent
+twice(x) = 2x
+f() = twice(21)
+end
+
+@consistent_override SubConsistent.twice(x) = x + x
+
+@testset "Consistent overlays, and the former name" begin
+    Libdl.dlopen(compile_shlib(SubConsistent.f, (), workdir)) do lib
+        fptr = Libdl.dlsym(lib, "f")
+        @test @ccall($fptr()::Int) == 42
+    end
+    @test_logs (:warn, r"`@device_override` is deprecated") macroexpand(@__MODULE__, :(@device_override SubFoo.rand() = 2))
 end
 
 @testset "The target is not the host" begin

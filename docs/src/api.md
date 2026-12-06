@@ -19,7 +19,8 @@ static_code_native
 ## Method overlays
 
 ```@docs
-@device_override
+@override
+@consistent_override
 @print_and_throw
 ```
 
