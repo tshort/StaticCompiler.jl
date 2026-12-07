@@ -181,8 +181,7 @@ GPUCompiler.method_table(@nospecialize(job::GPUCompiler.CompilerJob{<:StaticComp
 # to specialize GPUCompiler's functions (`inference_params`, `optimize!`, ...) for their compilations only, 
 # without adding methods for `StaticCompilerTarget` and `StaticCompilerParams`, which are ours. 
 # All the methods above are for any `params`.
-function static_job(@nospecialize(func), @nospecialize(types);
-    name = fix_name(func),
+function static_job(@nospecialize(func), @nospecialize(types), name::AbstractString=fix_name(func);
     kernel::Bool = false,
     target::StaticTarget = StaticTarget(),
     params::GPUCompiler.AbstractCompilerParams = StaticCompilerParams(),

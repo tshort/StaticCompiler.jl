@@ -26,8 +26,11 @@ fix_name(s) = String(GPUCompiler.safe_name(s))
 
 include("mangling.jl")
 
+# Convert entry into a consistently-typed Vector{Tuple}
+entry_list(@nospecialize(f), @nospecialize(tt)) = Tuple[(f, tt)]
+
 # Check that `f(types...)` is compilable to a native entry point, returning the tuple type of `types`
-function check_signature(f, types; target::StaticTarget=StaticTarget(), allow_void::Bool=false, kwargs...)
+function check_signature(@nospecialize(f), types; target::StaticTarget=StaticTarget(), allow_void::Bool=false, kwargs...)
     tt = Base.to_tuple_type(types)
     isconcretetype(tt) || error("input type signature `$types` is not concrete")
 
@@ -40,7 +43,7 @@ end
 
 """
 ```julia
-compile_executable(f::Function, tt=(), args...; also_expose::Vector=Tuple[], kwargs...)
+compile_executable(f::Function, types=(), args...; also_expose::Vector=Tuple[], kwargs...)
 compile_executable(funcs::Union{Array,Tuple}, [path::String=pwd()], [filename::String=fix_name(first(first(funcs)))];
     target = StaticTarget(),                # The target for compilation, including OS and architecture as well as other options
     demangle = true,                        # Whether or not function names should be exactly as they are in Julia
@@ -125,7 +128,7 @@ shell> ./hello
 Hello, world!
 ```
 """
-compile_executable(f::Function, tt=(), args...; also_expose::Vector=Tuple[], kwargs...) = compile_executable(vcat([(f, tt)], also_expose), args...; kwargs...)
+compile_executable(f::Function, types=(), args...; also_expose::Vector=Tuple[], kwargs...) = compile_executable(vcat(entry_list(f, types), also_expose), args...; kwargs...)
 function compile_executable(funcs::Union{Array,Tuple}, path::String=pwd(), filename::String=fix_name(first(first(funcs)));
         target::StaticTarget=StaticTarget(),    # The target for compilation, including OS and architecture as well as other options
         demangle::Union{Bool,Symbol} = true,    # `true`: names as they are in Julia; `false`: `julia_` and the types of the arguments; `:itanium`: C++ names
@@ -196,7 +199,7 @@ julia> ccall(("test", "test.dylib"), Float64, (Int64,), 100_000)
 5.2564961094956075
 ```
 """
-compile_shlib(f::Function, tt=(), path::String=pwd(), filename=fix_name(f); kwargs...) = compile_shlib(((f, tt),), path, filename; kwargs...)
+compile_shlib(f::Function, types=(), path::String=pwd(), filename=fix_name(f); kwargs...) = compile_shlib(entry_list(f, types), path, filename; kwargs...)
 function compile_shlib(funcs::Union{Array,Tuple}, path::String=pwd(), filename::String="lib";
         target::StaticTarget=StaticTarget(),    # The target for compilation, including OS and architecture as well as other options
         demangle::Union{Bool,Symbol} = true,    # `true`: names as they are in Julia; `false`: `julia_` and the types of the arguments; `:itanium`: C++ names
@@ -277,7 +280,7 @@ generate_executable(funcs::Union{Array,Tuple}, [path=tempname()], [filename=fix_
 Lower-level interface for standalone executable compilation.
 As [`compile_executable`](@ref), but without argument or return type signature checking.
 """
-generate_executable(f::Function, tt=(), args...; also_expose::Vector=Tuple{Function, Tuple{DataType}}[], kwargs...) = generate_executable(vcat([(f, tt)], also_expose), args...; kwargs...)
+generate_executable(f::Function, tt=(), args...; also_expose::Vector=Tuple{Function, Tuple{DataType}}[], kwargs...) = generate_executable(vcat(entry_list(f, tt), also_expose), args...; kwargs...)
 function generate_executable(funcs::Union{Array,Tuple}, path::String=tempname(), filename::String=fix_name(first(first(funcs)));
         target::StaticTarget = StaticTarget(),  # The target for compilation, including OS and architecture as well as other options
         demangle::Union{Bool,Symbol} = true,    # `true`: names as they are in Julia; `false`: `julia_` and the types of the arguments; `:itanium`: C++ names
@@ -329,7 +332,7 @@ Lower-level interface for compiling a standalone `.dylib`/`.so` shared object.
 As [`compile_shlib`](@ref), but without argument or return type signature checking.
 ```
 """
-generate_shlib(f::Function, tt=(), path::String=tempname(), filename=fix_name(f); kwargs...) = generate_shlib(((f, tt),), path, filename; kwargs...)
+generate_shlib(f::Function, tt=(), path::String=tempname(), filename=fix_name(f); kwargs...) = generate_shlib(entry_list(f, tt), path, filename; kwargs...)
 function generate_shlib(funcs::Union{Array,Tuple}, path::String=tempname(), filename::String="lib";
         target::StaticTarget=StaticTarget(),    # The target for compilation, including OS and architecture as well as other options
         demangle::Union{Bool,Symbol} = true,    # `true`: names as they are in Julia; `false`: `julia_` and the types of the arguments; `:itanium`: C++ names
@@ -363,27 +366,27 @@ end
 
 """
 ```julia
-static_code_llvm(f, types; target::StaticTarget=StaticTarget(), kwargs...)
+static_code_llvm(f, tt; target::StaticTarget=StaticTarget(), kwargs...)
 ```
-Print the LLVM IR that `f` compiles to for the argument types `types`, as the compiler makes it for the
+Print the LLVM IR that `f` compiles to for the argument types `tt`, as the compiler makes it for the
 `target`: what [`compile_executable`](@ref) and [`compile_shlib`](@ref) would write, before linking
 (with the method overlays of this package, and without the code of libraries that the function calls).
 """
-function static_code_llvm(@nospecialize(func), @nospecialize(types); target::StaticTarget=StaticTarget(), kwargs...)
-    job = static_job(func, types; target, kwargs...)
+function static_code_llvm(@nospecialize(f), @nospecialize(tt); target::StaticTarget=StaticTarget(), kwargs...)
+    job = static_job(f, tt; target, kwargs...)
     GPUCompiler.code_llvm(stdout, job; libraries=false)
 end
 
 """
 ```julia
-static_code_typed(f, types; target::StaticTarget=StaticTarget(), kwargs...)
+static_code_typed(f, tt; target::StaticTarget=StaticTarget(), kwargs...)
 ```
-The typed Julia code of `f` for the argument types `types`, as `code_typed` of Julia gives it, but as the
+The typed Julia code of `f` for the argument types `tt`, as `code_typed` of Julia gives it, but as the
 compiler for the `target` sees it, with the method overlays of this package: a vector of
 `CodeInfo => return type` pairs.
 """
-function static_code_typed(@nospecialize(func), @nospecialize(types); target::StaticTarget=StaticTarget(), kwargs...)
-    job = static_job(func, types; target, kwargs...)
+function static_code_typed(@nospecialize(f), @nospecialize(tt); target::StaticTarget=StaticTarget(), kwargs...)
+    job = static_job(f, tt; target, kwargs...)
     GPUCompiler.code_typed(job)
 end
 
@@ -395,14 +398,14 @@ Print the assembly that `f` compiles to for the argument types `tt` for the `tar
 generator of LLVM makes it.
 """
 function static_code_native(@nospecialize(f), @nospecialize(tt), name=fix_name(f); target::StaticTarget=StaticTarget(), kwargs...)
-    job = static_job(f, tt; name, target, kwargs...)
+    job = static_job(f, tt, name; target, kwargs...)
     GPUCompiler.code_native(stdout, job; libraries=false)
 end
 
 
 """
 ```julia
-static_llvm_module(f::Function, tt, name=fix_name(f); demangle=true, target::StaticTarget=StaticTarget(), kwargs...)
+static_llvm_module(f::Function, tt; demangle=true, target::StaticTarget=StaticTarget(), kwargs...)
 static_llvm_module(funcs::Union{Array,Tuple}; demangle=true, target::StaticTarget=StaticTarget(), kwargs...)
 ```
 Compile the method of `f` for the argument types `tt` to an `LLVM.Module`, which the caller
@@ -414,11 +417,7 @@ operation that consumes it, like `LLVM.link!(dst, mod)`) before the block ends. 
 active thread-safe context, a new one is created for the module, which is never disposed of
 (i.e., every such call leaks a context).
 """
-function static_llvm_module(f::Function, tt, name=nothing; demangle=true, target::StaticTarget=StaticTarget(), kwargs...)
-    with_module_context() do
-        compile_llvm_module(f, tt, name; demangle, target, kwargs...)
-    end
-end
+static_llvm_module(f::Function, tt; kwargs...) = static_llvm_module(entry_list(f, tt); kwargs...)
 function static_llvm_module(funcs::Union{Array,Tuple}; demangle=true, target::StaticTarget=StaticTarget(), kwargs...)
     with_module_context() do
         compile_llvm_module(funcs; demangle, target, kwargs...)
@@ -442,15 +441,15 @@ function with_module_context(f)
     return ret
 end
 
-# compile to a module in the active (Julia) context, which must outlive the module
-function compile_llvm_module(funcs::Union{Array,Tuple}; kwargs...)
-    names = compiled_names(funcs; demangle = get(kwargs, :demangle, true), target = get(kwargs, :target, nothing))
+# Compile to a module in the active (Julia) context, which must outlive the module: of the functions of a list, with the names that `compiled_names` makes of them (as `demangle` says), or of one function, as `name`
+function compile_llvm_module(funcs::Union{Array,Tuple}; demangle=true, target::StaticTarget=StaticTarget(), kwargs...)
+    names = compiled_names(funcs; demangle, target)
     (f, tt), rest... = funcs
-    mod = compile_llvm_module(f, tt; kwargs..., symbol = names[1])
+    mod = compile_llvm_module(f, tt, names[1]; target, kwargs...)
     try
         for ((f, tt), name) in zip(rest, names[2:end])
             # consumes the module, also when linking fails
-            link!(mod, compile_llvm_module(f, tt; kwargs..., symbol = name))
+            link!(mod, compile_llvm_module(f, tt, name; target, kwargs...))
         end
         run!(MergeFunctionsPass(), mod)
     catch
@@ -459,22 +458,15 @@ function compile_llvm_module(funcs::Union{Array,Tuple}; kwargs...)
     end
     return mod
 end
-function compile_llvm_module(f, tt, name=nothing; 
-        target::StaticTarget=StaticTarget(), 
-        demangle=true, 
+function compile_llvm_module(@nospecialize(f), tt, name::AbstractString;
+        target::StaticTarget=StaticTarget(),
         strip=true,
-        only_entry=false, 
-        validate=false, 
-        libraries=false, 
-        llvm_postprocess=nothing, 
-        symbol=nothing,
+        only_entry=false,
+        validate=false,
+        libraries=false,
+        llvm_postprocess=nothing,
         kwargs...,
     )
-    # (`symbol` is the name in the object, which `compiled_names` made; or the name that was given, with `julia_` before it if `demangle` is `false`; or the name that `demangle` says, of the function and its types)
-    if symbol === nothing
-        symbol = name === nothing ? only(compiled_names(((f, tt),); demangle, target)) : demangle === false ? "julia_" * name : name
-    end
-    name = symbol
     job = static_job(f, tt; name, target, strip, only_entry, validate, libraries, kwargs...)
     m, _ = GPUCompiler.compile(:llvm, job)
     try
@@ -542,7 +534,7 @@ shell> tree \$path
 0 directories, 1 file
 ```
 """
-generate_obj(f::Function, tt, filenamebase=fix_name(f); kwargs...) = generate_obj(((f, tt),), filenamebase; kwargs...)
+generate_obj(f::Function, tt, filenamebase=fix_name(f); kwargs...) = generate_obj(entry_list(f, tt), filenamebase; kwargs...)
 function generate_obj(funcs::Union{Array,Tuple}, path::String=tempname(), filenamebase::String="obj";
         target::StaticTarget=StaticTarget(),
         demangle = true,
@@ -554,7 +546,6 @@ function generate_obj(funcs::Union{Array,Tuple}, path::String=tempname(), filena
     )
     can_emit_object(target) || throw(ArgumentError("No object files can be made for $(target_triple(target)) here; Julia's LLVM has no code generator for it, and no `llc` is given (`StaticTarget(...; llc)`). Use `llvm_to_clang=true`, or `generate_ir` and give the IR to a compiler that has one."))
     mkpath(path)
-    f, tt = first(funcs)
     # compile and generate code in one context, which the module can't outlive
     GPUCompiler.JuliaContext() do context
         @dispose mod=compile_llvm_module(funcs; demangle, target, llvm_postprocess, kwargs...) begin
@@ -564,6 +555,7 @@ function generate_obj(funcs::Union{Array,Tuple}, path::String=tempname(), filena
             obj_path = joinpath(path, "$filenamebase.o")
             if !is_retargeted(target)
                 # Create object files using GPUCompiler
+                f, tt = first(funcs)
                 fakejob = static_job(f, tt; target, kwargs...)
                 obj, _ = GPUCompiler.emit_asm(fakejob, mod, LLVM.CodeGenFileType.Object)
             else
@@ -618,14 +610,14 @@ Similarly, `llvm_finalize(mod)` is called once on the whole module, when it is c
 
 See also: [`generate_obj`](@ref)
 """
-generate_ir(f::Function, tt, path::String, filenamebase::String=fix_name(f); kwargs...) = generate_ir(((f, tt),), path, filenamebase; kwargs...) # -> ir_path
+generate_ir(f::Function, tt, path::String, filenamebase::String=fix_name(f); kwargs...) = generate_ir(entry_list(f, tt), path, filenamebase; kwargs...) # -> ir_path
 function generate_ir(funcs::Union{Array,Tuple}, path::String, filenamebase::String="ir"; kwargs...)
     mkpath(path)
     ir_path = joinpath(path, "$filenamebase.ll")
     write(ir_path, generate_ir(funcs; kwargs...))
     return ir_path
 end
-generate_ir(f::Function, tt; kwargs...) = generate_ir(((f, tt),); kwargs...) # -> String
+generate_ir(f::Function, tt; kwargs...) = generate_ir(entry_list(f, tt); kwargs...) # -> String
 function generate_ir(funcs::Union{Array,Tuple}; 
         target::StaticTarget=StaticTarget(), 
         demangle = true, 
