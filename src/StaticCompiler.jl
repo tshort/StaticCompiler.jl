@@ -35,6 +35,7 @@ function check_signature(@nospecialize(f), types; target::StaticTarget=StaticTar
     isconcretetype(tt) || error("input type signature `$types` is not concrete")
 
     rt = last(only(static_code_typed(f, tt; target, kwargs...)))
+    rt === Union{} && return tt # An `error` or `exit` returns `Union{}`, and any subsequent code is unreachable
     isconcretetype(rt) || error("`$f$types` did not infer to a concrete type. Got `$rt`")
     nativetype = isprimitivetype(rt) || rt <: Ptr || (allow_void && rt === Nothing) # A shlib call may return void, but an executable should not
     nativetype || @warn "Return type `$rt` of `$f$types` does not appear to be a native type. Consider returning only a single value of a native machine type (i.e., a single float, int/uint, bool, or pointer). \n\nIgnoring this warning may result in Undefined Behavior unless you know exactly what you are doing!"

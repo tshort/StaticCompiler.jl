@@ -113,17 +113,12 @@ end
     @test r.exitcode == 0
 
 
-    # Compile a function that definitely fails
+    # Compile a function that definitely fails: it is `Union{}` (it never returns, as in Julia), and is made all the same, and stops with the status of the overrides that stop a program
     @inline foo_err() = UInt64(-1)
+    @test Base.return_types(foo_err, Tuple{}) == [Union{}]
     filepath = compile_executable(foo_err, (), workdir, demangle=true)
     @test isfile(filepath)
-    status = -1
-    try
-        status = run(`filepath`)
-    catch
-        @info "foo_err: Task failed successfully!"
-    end
-    @test status === -1
+    @test run(ignorestatus(pipeline(`$filepath`; stdout = devnull, stderr = devnull))).exitcode == 1
 
 end
 
