@@ -202,9 +202,9 @@ end
     @test StaticCompiler.iswindows(t(Platform("x86_64", "windows"))) && !StaticCompiler.isapple(t(Platform("x86_64", "windows")))
     @test StaticCompiler.isapple(t(Platform("aarch64", "macos"))) && !StaticCompiler.iswindows(t(Platform("aarch64", "macos")))
     @test !StaticCompiler.iswindows(t(Platform("aarch64", "linux"))) && !StaticCompiler.isapple(t(Platform("aarch64", "linux")))
-    # A triple that `Platform` does not parse
+    # A triple that is not made from a `Platform` (the triple decides, whether or not `Platform` parses it: newer Julia versions do parse this one)
     wasm = StaticCompiler.StaticTarget("wasm32-unknown-unknown", "generic", "")
-    @test isnothing(tryparse(Platform, "wasm32-unknown-unknown")) && !StaticCompiler.iswindows(wasm) && !StaticCompiler.isapple(wasm)
+    @test !StaticCompiler.iswindows(wasm) && !StaticCompiler.isapple(wasm)
 end
 
 @testset "LLVM IR as text" begin
