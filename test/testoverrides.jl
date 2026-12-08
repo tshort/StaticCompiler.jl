@@ -31,8 +31,10 @@ quirk_divovf(argc::Int, argv::Ptr{Ptr{UInt8}}) = div(typemin(Int) + argc - 1, -a
 quirk_i128zero(argc::Int, argv::Ptr{Ptr{UInt8}}) = div(Int128(argc), Int128(argc - 1)) % Int
 quirk_inexact(argc::Int, argv::Ptr{Ptr{UInt8}}) = Int(argc + 0.5)
 quirk_acoserr(argc::Int, argv::Ptr{Ptr{UInt8}}) = round(Int, acos(argc + 1.0))
-quirk_emptyfirst(argc::Int, argv::Ptr{Ptr{UInt8}}) = (first(()); 0)
+quirk_emptyfirst(argc::Int, argv::Ptr{Ptr{UInt8}}) = (first(()); 0) # (it always stops, so it is `Union{}`, and is made all the same)
 quirk_error(argc::Int, argv::Ptr{Ptr{UInt8}}) = (argc > 0 && error("bad"); 0)
+quirk_error_branch(x::Int) = x > 0 ? x : error("negative")
+quirk_error_result(argc::Int, argv::Ptr{Ptr{UInt8}}) = quirk_error_branch(argc - 2) % Int
 
 @testset "Overridden error paths" begin
     workdir = mktempdir()
@@ -101,4 +103,9 @@ quirk_error(argc::Int, argv::Ptr{Ptr{UInt8}}) = (argc > 0 && error("bad"); 0)
         @test code == 1
         @test occursin(msg, out)
     end
+
+    # Test @print_and_throw override for `error`
+    @test last(only(static_code_typed(quirk_error_branch, Tuple{Int}))) === Int
+    code, out = run_quirk(quirk_error_result) # `argc - 2` is -1 here
+    @test code == 1 && occursin("error() called", out) # Must yield exit code 1 and an error message
 end

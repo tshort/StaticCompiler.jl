@@ -113,17 +113,12 @@ end
     @test r.exitcode == 0
 
 
-    # Compile a function that definitely fails
+    # Compile a function that definitely fails: it is `Union{}` (it never returns, as in Julia), and is made all the same, and stops with the status of the overrides that stop a program
     @inline foo_err() = UInt64(-1)
+    @test Base.return_types(foo_err, Tuple{}) == [Union{}]
     filepath = compile_executable(foo_err, (), workdir, demangle=true)
     @test isfile(filepath)
-    status = -1
-    try
-        status = run(`filepath`)
-    catch
-        @info "foo_err: Task failed successfully!"
-    end
-    @test status === -1
+    @test run(pipeline(ignorestatus(`$filepath`); stdout = devnull, stderr = devnull)).exitcode == 1
 
 end
 
@@ -207,9 +202,9 @@ end
     @test StaticCompiler.iswindows(t(Platform("x86_64", "windows"))) && !StaticCompiler.isapple(t(Platform("x86_64", "windows")))
     @test StaticCompiler.isapple(t(Platform("aarch64", "macos"))) && !StaticCompiler.iswindows(t(Platform("aarch64", "macos")))
     @test !StaticCompiler.iswindows(t(Platform("aarch64", "linux"))) && !StaticCompiler.isapple(t(Platform("aarch64", "linux")))
-    # A triple that `Platform` does not parse
+    # A triple that is not made from a `Platform` (the triple decides, whether or not `Platform` parses it: newer Julia versions do parse this one)
     wasm = StaticCompiler.StaticTarget("wasm32-unknown-unknown", "generic", "")
-    @test isnothing(tryparse(Platform, "wasm32-unknown-unknown")) && !StaticCompiler.iswindows(wasm) && !StaticCompiler.isapple(wasm)
+    @test !StaticCompiler.iswindows(wasm) && !StaticCompiler.isapple(wasm)
 end
 
 @testset "LLVM IR as text" begin
@@ -354,7 +349,7 @@ end
     @test !StaticCompiler.uses_builtins(StaticCompiler.CCToolchain(`cc`)) && StaticCompiler.uses_builtins(StaticCompiler.CCToolchain(`cc`; builtins = true))
 
     # the IR of a program for Linux made with them (and with `retarget`: the code is the host's, the target is Linux)
-    div128(a::Int, b::Int) = (UInt128(a) ÷ UInt128(b)) % Int
+    div128(a::Int, b::Int) = ((UInt128(a) << 70) ÷ UInt128(b)) % Int # (a dividend that is wider than 64 bits: otherwise LLVM does the division of two numbers of 64 bits in 64 bits)
     tc = StaticCompiler.LLDToolchain(:gnu; sysroot = "/nonexistent")
     target = StaticCompiler.StaticTarget("aarch64-unknown-linux-gnu"; toolchain = tc, retarget = true)
     @test StaticCompiler.target_triple(target) == "aarch64-unknown-linux-gnu" && StaticCompiler.is_retargeted(target) && target.codegen.cpu in ("", "generic")
@@ -418,7 +413,7 @@ end
     # An object that cannot be made is refused, before the linker is asked for it
     nobackend = StaticCompiler.StaticTarget("fakearch64-unknown-linux-gnu"; toolchain = StaticCompiler.LLDToolchain(:gnu; sysroot))
     @test_throws ArgumentError compile_executable(lin_main, (Int, Ptr{Ptr{UInt8}}), mktempdir(), "nobackend"; target = nobackend)
-    div128(a::Int, b::Int) = (UInt128(a) ÷ UInt128(b)) % Int
+    div128(a::Int, b::Int) = ((UInt128(a) << 70) ÷ UInt128(b)) % Int # (a dividend that is wider than 64 bits: otherwise LLVM does the division of two numbers of 64 bits in 64 bits)
     exe = compile_executable(lin_main, (Int, Ptr{Ptr{UInt8}}), mktempdir(), "lin_main"; target)
     @test read(exe, 4) == UInt8[0x7f, 0x45, 0x4c, 0x46] # ELF
     lib = compile_shlib(lin_main, (Int, Ptr{Ptr{UInt8}}), mktempdir(), "lin_lib"; target)

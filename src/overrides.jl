@@ -59,10 +59,9 @@ the methods that throw (see [`@override`](@ref)) do where a program has no excep
 macro print_and_throw(err)
     quote
         println($err)
-        libcexit(Int32(1))
+        StaticTools.exit(Int32(1)) # Returns exit code `1` to the OS, but infers to `Union{}` in Julia
     end
 end
-libcexit(x::Int32) =  @symbolcall exit(x::Int32)::Nothing
 
 # error.jl
 @override @noinline Base.error(::AbstractString) =
