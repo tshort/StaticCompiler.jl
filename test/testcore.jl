@@ -118,7 +118,7 @@ end
     @test Base.return_types(foo_err, Tuple{}) == [Union{}]
     filepath = compile_executable(foo_err, (), workdir, demangle=true)
     @test isfile(filepath)
-    @test run(ignorestatus(pipeline(`$filepath`; stdout = devnull, stderr = devnull))).exitcode == 1
+    @test run(pipeline(ignorestatus(`$filepath`); stdout = devnull, stderr = devnull)).exitcode == 1
 
 end
 
