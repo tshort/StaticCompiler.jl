@@ -168,6 +168,7 @@ function GPUCompiler.llvm_machine(target::StaticCompilerTarget)
     return tm
 end
 GPUCompiler.llvm_triple(target::StaticCompilerTarget) = target.triple
+GPUCompiler.dwarf_version(::StaticCompilerTarget) = VERSION >= v"1.14.0-DEV.3562" ? Int32(5) : Int32(4) # Match Julia's
 GPUCompiler.runtime_module(::GPUCompiler.CompilerJob{<:StaticCompilerTarget}) = RuntimeStubs
 GPUCompiler.can_throw(job::GPUCompiler.CompilerJob{<:StaticCompilerTarget}) = job.config.target.can_throw
 GPUCompiler.uses_julia_runtime(job::GPUCompiler.CompilerJob{<:StaticCompilerTarget}) = job.config.target.julia_runtime
