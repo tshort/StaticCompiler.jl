@@ -1,6 +1,6 @@
 name = "StaticCompiler"
 uuid = "81625895-6c0f-48fc-b932-11a18313743c"
-version = "0.8.2"
+version = "0.8.3"
 authors = ["Tom Short and contributors"]
 
 [deps]
@@ -25,7 +25,7 @@ StaticCompilerMingwExt = ["Mingw_jll", "Pkg"]
 Clang_jll = "16, 18, 20, 23"
 GPUCompiler = "2"
 LLVM = "10"
-LazyArtifacts = "1.11.0"
+LazyArtifacts = "1"
 StaticTools = "0.9.6"
 julia = "1.11"
 
