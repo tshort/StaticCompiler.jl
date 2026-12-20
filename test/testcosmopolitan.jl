@@ -29,20 +29,20 @@
 end
 
 @testset "Cosmopolitan executables" begin
-    root = StaticCompiler.cosmocc_root()
+    root = StaticCompiler.cosmocc_dir()
     host = Sys.ARCH === :aarch64 ? "aarch64" : "x86_64"
-    @test StaticCompiler.cosmocc_root(root) == root
+    @test StaticCompiler.cosmocc_dir(root) == root
     if !Sys.iswindows() # (the `cosmocc` of a distribution stands for it: `Sys.which("cosmocc")` finds that)
         fake = mktempdir()
         mkpath(joinpath(fake, "bin"))
         foreach(f -> symlink(joinpath(root, "bin", f), joinpath(fake, "bin", f)), readdir(joinpath(root, "bin")))
         foreach(d -> symlink(joinpath(root, d), joinpath(fake, d)), ("x86_64-linux-cosmo", "aarch64-linux-cosmo"))
         write(joinpath(fake, "bin", "cosmocc"), "#!/bin/sh\n")
-        @test StaticCompiler.cosmocc_root(joinpath(fake, "bin", "cosmocc")) == realpath(fake)
+        @test StaticCompiler.cosmocc_dir(joinpath(fake, "bin", "cosmocc")) == realpath(fake)
     end
-    @test_throws ArgumentError StaticCompiler.cosmocc_root(tempdir())
+    @test_throws ArgumentError StaticCompiler.cosmocc_dir(tempdir())
     withenv("COSMOCC" => tempdir()) do
-        @test_throws ArgumentError StaticCompiler.cosmocc_root()
+        @test_throws ArgumentError StaticCompiler.cosmocc_dir()
     end
     @test_throws ArgumentError StaticCompiler.output_name(CosmopolitanToolchain(root), StaticTarget("x86_64-apple-macosx11.0.0"), "x")
     @test StaticCompiler.output_name(CosmopolitanToolchain(root), StaticTarget("x86_64-unknown-linux-gnu"), "x") == "x.x86_64.elf"
@@ -75,7 +75,7 @@ end
 end
 
 @testset "compile_cosmopolitan checks the signature, generate_cosmopolitan does not" begin
-    root = StaticCompiler.cosmocc_root()
+    root = StaticCompiler.cosmocc_dir()
     host = Sys.ARCH === :aarch64 ? "aarch64" : "x86_64"
     unstable(x) = x > 0 ? 1 : 1.0 # (does not infer to a concrete type)
     @test_throws ErrorException compile_cosmopolitan(unstable, (Int,), mktempdir(), "u"; cosmocc = root, archs = (host,))

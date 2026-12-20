@@ -59,13 +59,16 @@ end
 """
     cosmocc_flags(args) -> CosmoccFlags
 
-Read a command line of [`cosmocc`](https://cosmo.zip/pub/cosmocc/) (`args` is a `Cmd`, a vector of strings, or a string) for what matters to a program that is made by Julia's compiler, and not by `cosmocc`'s: see [`CosmoccFlags`](@ref).
+Parse the command line flags of [`cosmocc`](https://cosmo.zip/pub/cosmocc/), where `args` is a `Cmd`, a vector of strings, or a string,
+and separate flags that must be handled by Julia's compiler from those that must be handled by Cosmopolitan.
+
 For example
 ```julia
 cosmocc_flags(`-mtiny -s -Xx86_64-mavx2 -Xx86_64-mfma -lm`)
 ```
-is the tiny libraries, no symbol table, code for x86-64 that uses AVX2 and FMA, and `-lm` for the linker. The flags of the compilation of C (`-O2`, `-g`, `-I`, `-D`, `-std=`, ...) are ignored without a word, and other flags are ignored with a warning.
-Sources of C and of assembly are not compiled, and an error says so: compile them with `cosmocc -c`, and give the objects (`.o`), which for AArch64 are the ones that `cosmocc` made in the `.aarch64` directory next to them.
+specifies to use the tiny libraries, no symbol table, code for x86-64 that uses AVX2 and FMA, and `-lm` for the linker. The flags of the compilation of C (`-O2`, `-g`, `-I`, `-D`, `-std=`, ...) are silently ignored, and any other flags that cannot be used are ignored with a warning.
+
+See also [`CosmoccFlags`](@ref).
 """
 function cosmocc_flags(args)
     args = cosmocc_arguments(args)
@@ -134,12 +137,16 @@ cosmocc_flags(flags::CosmoccFlags) = flags
 
 """
 ```julia
-CosmopolitanToolchain(root = cosmocc_root(); flags = ``)
+CosmopolitanToolchain(root = cosmocc_dir(); flags = ``)
 ```
 
-Link the objects of one architecture into a static ELF program with the C library of [cosmopolitan](https://justine.lol/cosmopolitan/), using the GNU linker of a `cosmocc` distribution (`root` is the directory it was unpacked in:
-see [`cosmocc_root`](@ref)). The architecture is the target's (`x86_64` or `aarch64`, of a `-linux-` triple). Two of these programs are merged into an executable that runs on every system and both architectures by
-[`apelink`](@ref), which [`compile_cosmopolitan`](@ref) does.
+Link the objects of one architecture into a static ELF program with the [cosmopolitan](https://justine.lol/cosmopolitan/) C library, 
+using the GNU linker of a `cosmocc` distribution 
+(`root` is the directory it was unpacked in: see [`cosmocc_dir`](@ref)). 
+
+The architecture is the target's (`x86_64` or `aarch64`, of a `-linux-` triple). 
+
+Two such binaries are merged into a single executable that runs on every system and both architectures by [`apelink`](@ref), which [`compile_cosmopolitan`](@ref) does.
 
 `flags` are flags of `cosmocc` (see [`cosmocc_flags`](@ref)): the mode of the libraries (`-mtiny`), what the linker is given, the objects, and `-s`.
 """
@@ -147,15 +154,17 @@ struct CosmopolitanToolchain <: Toolchain
     root::String
     flags::CosmoccFlags
 end
-CosmopolitanToolchain(root::AbstractString = cosmocc_root(); flags = ``) = CosmopolitanToolchain(String(root), cosmocc_flags(flags))
+CosmopolitanToolchain(root::AbstractString = cosmocc_dir(); flags = ``) = CosmopolitanToolchain(String(root), cosmocc_flags(flags))
 Base.:(==)(a::CosmopolitanToolchain, b::CosmopolitanToolchain) = a.root == b.root && a.flags == b.flags
 
 """
     ape_command(path) -> Cmd
 
-The command that runs a cosmopolitan executable (an "APE"/"Actually Portable Executable"), including  the `cosmocc` tools themselves.
+The command that runs a cosmopolitan executable (an "APE"/"Actually Portable Executable" including the `cosmocc` tools themselves).
 
-For executables compiled to support Windows, this starts with a shell script on all other systems, which the shell runs where the OS would complain.
+For executables compiled to support Windows, 
+on all non-Windows systems these executables must be launched as if they were a shell script,
+which the shell runs where the OS would complain about the non-standard binary layout.
 """
 ape_command(path::AbstractString) = Sys.iswindows() ? `$path` : `/bin/sh $path`
 
@@ -168,7 +177,7 @@ function cosmo_lib(tc::CosmopolitanToolchain, arch::AbstractString)
     base = joinpath(tc.root, "$arch-linux-cosmo", "lib")
     tc.flags.mode === :default && return base
     lib = joinpath(base, String(tc.flags.mode))
-    isfile(joinpath(lib, "libcosmo.a")) || throw(ArgumentError("the `cosmocc` that is used (`$(tc.root)`) has no libraries for `-m$(tc.flags.mode)`: they are in the whole of `cosmocc` (give its directory as `root`, or in `COSMOCC`), and the part of it that is downloaded has the default ones and those of `-mtiny`"))
+    isfile(joinpath(lib, "libcosmo.a")) || throw(ArgumentError("the `cosmocc` that is used (`$(tc.root)`) has no libraries for `-m$(tc.flags.mode)`; specify the path of complete `cosmocc` to continue with them"))
     return lib
 end
 
@@ -180,7 +189,7 @@ cosmo_red_zone(::Any) = false
 cosmo_systems(tc::CosmopolitanToolchain) = tc.flags.mode === :sysv ? "linux+mac+bsd" : tc.flags.mode in (:optlinux, :tinylinux) ? "linux" : "-1"
 
 """
-    cosmocc_root(cosmocc = nothing) -> String
+    cosmocc_dir(cosmocc = nothing) -> String
 
 The directory of a `cosmocc` distribution (the unpacked `cosmocc.zip` of <https://cosmo.zip/pub/cosmocc/>, which has `bin`, `x86_64-linux-cosmo` and `aarch64-linux-cosmo`). It is the first that is found of
 1. `cosmocc`, if it is given: the directory, or the `cosmocc` of its `bin` (an error if it is not a distribution),
@@ -188,13 +197,13 @@ The directory of a `cosmocc` distribution (the unpacked `cosmocc.zip` of <https:
 3. the directory that has the `cosmocc` that is on the `PATH`, if it is a distribution that has what is needed to link,
 4. the part of `cosmocc` that is needed to link, which is downloaded when it is first needed (a lazy artifact, mirrored at <https://github.com/brenhinkeller/cosmopolitan-artifact-mirror>; about 64 MB, 200 MB unpacked).
 """
-function cosmocc_root(cosmocc::Union{AbstractString,Nothing} = nothing)
+function cosmocc_dir(cosmocc::Union{AbstractString,Nothing} = nothing)
     cosmocc === nothing || return checked_cosmocc(cosmocc)
     env = get(ENV, "COSMOCC", "")
     isempty(env) || return checked_cosmocc(env)
-    cc = Sys.which("cosmocc")
-    if cc !== nothing
-        dir = dirname(dirname(realpath(cc)))
+    ccc = Sys.which("cosmocc")
+    if ccc !== nothing
+        dir = dirname(dirname(realpath(ccc)))
         isnothing(missing_cosmo_files(dir)) && return dir
     end
     return cosmocc_artifact()
@@ -203,8 +212,8 @@ end
 # the directory, if it is a `cosmocc` distribution: given as it is, or as the `cosmocc` of its `bin` (which is what `Sys.which("cosmocc")` finds)
 function checked_cosmocc(path::AbstractString)
     dir = isfile(path) ? dirname(dirname(realpath(path))) : path
-    missing = missing_cosmo_files(dir)
-    isnothing(missing) || throw(ArgumentError("`$path` is not a `cosmocc` distribution: it has no `$missing` (the directory is the unpacked `cosmocc.zip`, which has `bin`, `x86_64-linux-cosmo` and `aarch64-linux-cosmo`)"))
+    missed = missing_cosmo_files(dir)
+    isnothing(missed) || throw(ArgumentError("`$path` is not a complete `cosmocc` distribution: it is missing `$missed`"))
     return String(dir)
 end
 
@@ -286,8 +295,12 @@ end
 """
     apelink(toolchain::CosmopolitanToolchain, elfs::Vector{String}, output::String) -> output
 
-Merge the programs that [`link`](@ref) made for the architectures (an `x86_64` and an `aarch64` ELF, or only one of them) into one cosmopolitan executable, which runs on every system that cosmopolitan supports
-(fewer for the modes that are for fewer: `-msysv` has no Windows, `-moptlinux` and `-mtinylinux` are for Linux only). The one for macOS on AArch64 is run by the loader that `apelink` embeds (when there is a program for AArch64), which is compiled by the system's `cc` the first time.
+Merge the binaries that [`link`](@ref) made for the architectures (an `x86_64` and an `aarch64` ELF, or only one of them) 
+into one cosmopolitan executable, which runs on every system that cosmopolitan supports 
+(fewer for the modes that are for fewer: `-msysv` has no Windows, `-moptlinux` and `-mtinylinux` are for Linux only). 
+    
+The binary for macOS on AArch64 (if any) is run by the loader that `apelink` embeds, 
+which is compiled by the system's `cc` the first time.
 """
 function apelink(tc::CosmopolitanToolchain, elfs::Vector{String}, output::String)
     bin = cosmo_bin(tc, "apelink")
@@ -415,7 +428,7 @@ function generate_cosmopolitan(funcs::Union{Array,Tuple}, path::String = tempnam
         kwargs...
     )
     if target === nothing
-        tc = CosmopolitanToolchain(cosmocc_root(cosmocc); flags = something(cflags, ``))
+        tc = CosmopolitanToolchain(cosmocc_dir(cosmocc); flags = something(cflags, ``))
         targets = cosmopolitan_static_targets(tc, something(archs, COSMOPOLITAN_ARCHS); llc = something(llc, Dict{String,Any}()))
     else
         # (what the targets are made of is in the targets)
@@ -433,7 +446,7 @@ end
 """
 ```julia
 compile_cosmopolitan(f, types = (), path = pwd(), name = fix_name(f);
-    cosmocc = cosmocc_root(),
+    cosmocc = cosmocc_dir(),
     archs = ("x86_64", "aarch64"),
     llc = Dict(),
     cflags = ``,
@@ -443,7 +456,7 @@ compile_cosmopolitan(f, types = (), path = pwd(), name = fix_name(f);
 ```
 
 Compile `f` to a [cosmopolitan](https://justine.lol/cosmopolitan/) executable, `path/name.com`, a single file that runs on Linux, macOS, Windows and the BSDs, on x86-64 and AArch64 (an "actually portable executable").
-The program is compiled once for each of the architectures `archs` and linked with the C library of cosmopolitan by the tools of a `cosmocc` distribution (`cosmocc`: see [`cosmocc_root`](@ref), and [`CosmopolitanToolchain`](@ref)).
+The program is compiled once for each of the architectures `archs` and linked with the C library of cosmopolitan by the tools of a `cosmocc` distribution (`cosmocc`: see [`cosmocc_dir`](@ref), and [`CosmopolitanToolchain`](@ref)).
 As for [`compile_executable`](@ref), the types of the arguments and of the result are checked first.
 
 `cflags` is a command line of [`cosmocc`](https://cosmo.zip/pub/cosmocc/), of which what matters to a program that Julia's compiler makes is used (``cflags = `-mtiny -s` `` makes programs about half the size): see [`cosmocc_flags`](@ref).

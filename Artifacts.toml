@@ -1,4 +1,4 @@
-# The part of `cosmocc` (the toolchain of Cosmopolitan) that `compile_cosmopolitan` links with, if the user does not give one (`cosmocc_root`). It is mirrored, as a `.tar.gz` (which artifacts have to be), and made from the release of
+# The part of `cosmocc` (the toolchain of Cosmopolitan) that `compile_cosmopolitan` links with, if the user does not give one (`cosmocc_dir`). It is mirrored, as a `.tar.gz` (which artifacts have to be), and made from the release of
 # the version that it says by `scripts/make-cosmocc-minimal.sh` of the mirror. Fetched when it is first needed (`lazy`), and the same for every platform.
 [cosmocc]
 git-tree-sha1 = "b2580054ef1a9445b60b4576cd16e33624a85980"
