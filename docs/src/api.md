@@ -65,5 +65,9 @@ StaticCompiler.glibc_version
 StaticCompiler.macos_sdk
 StaticCompiler.mingw_sysroot
 StaticCompiler.cosmocc_root
+StaticCompiler.cosmocc_flags
+StaticCompiler.CosmoccFlags
+StaticCompiler.cosmopolitan_target
+StaticCompiler.cosmopolitan_finalize
 StaticCompiler.apelink
 ```

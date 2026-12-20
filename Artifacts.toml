@@ -1,9 +1,9 @@
 # The part of `cosmocc` (the toolchain of Cosmopolitan) that `compile_cosmopolitan` links with, if the user does not give one (`cosmocc_root`). It is mirrored, as a `.tar.gz` (which artifacts have to be), and made from the release of
 # the version that it says by `scripts/make-cosmocc-minimal.sh` of the mirror. Fetched when it is first needed (`lazy`), and the same for every platform.
 [cosmocc]
-git-tree-sha1 = "2181508886712bc7db67d364da263344c4fc4e11"
+git-tree-sha1 = "b2580054ef1a9445b60b4576cd16e33624a85980"
 lazy = true
 
     [[cosmocc.download]]
     url = "https://github.com/brenhinkeller/cosmopolitan-artifact-mirror/raw/main/archives/cosmocc-minimal-5.1.0.tar.gz"
-    sha256 = "23b69caa43bd0e7518a413b3312bc4dffde8932325e58017d4fffe136622c49e"
+    sha256 = "dd0e48d7e53dfe2c2ccfed2980a071ca7272df6e18a2cd31769136261abca20e"
