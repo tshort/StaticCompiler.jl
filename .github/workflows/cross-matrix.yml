@@ -2,14 +2,31 @@ name: Cross-compilation matrix
 # What can be made from each kind of host, for each target (test/cross/matrix.jl, a table in the summary of each job), and whether what was made runs on a machine of its target (test/cross/run.jl).
 # The hosts: Linux (x86-64 and AArch64), macOS (Apple Silicon) and Windows. The targets: Linux, macOS, Windows (MinGW-w64) and WebAssembly. A host makes what Julia's LLVM has the code generator for (its own architecture,
 # and WebAssembly), and what it has the libraries for: those of Linux and Windows are fetched (Glibc_jll, Mingw_jll); the SDK of macOS is Xcode's, or one that is downloaded (phracker/MacOSX-SDKs) on a host that is not a Mac (Linux and Windows).
+#
+# The same jobs also make and run cosmopolitan executables (test/cosmopolitan/make.jl and run.jl), so that each runner is set up once. A cosmopolitan executable is one file for every system (Linux, macOS, Windows, the BSDs) of an
+# architecture: each host makes one for its own architecture, and every host runs all of those that are for its architecture (what Linux made runs on macOS and Windows, and the reverse; AArch64: Linux and macOS (Apple Silicon),
+# x86-64: Linux, macOS (Intel) and Windows). The tools that link are those of `cosmocc`, a lazy artifact (a subset of it, from https://github.com/brenhinkeller/cosmopolitan-artifact-mirror). Windows is not known to work for
+# them yet: its cosmopolitan steps are tried and do not fail the job. What is kept is in `made/cross` and `made/cosmopolitan`.
 on:
   push:
     branches:
-      - cross-target
+      - master
     paths:
       - 'src/**'
       - 'ext/**'
+      - 'Artifacts.toml'
       - 'test/cross/**'
+      - 'test/cosmopolitan/**'
+      - '.github/workflows/cross-matrix.yml'
+  pull_request:
+    branches:
+      - master
+    paths:
+      - 'src/**'
+      - 'ext/**'
+      - 'Artifacts.toml'
+      - 'test/cross/**'
+      - 'test/cosmopolitan/**'
       - '.github/workflows/cross-matrix.yml'
   workflow_dispatch:
 jobs:
@@ -23,6 +40,7 @@ jobs:
           - ubuntu-latest
           - ubuntu-24.04-arm
           - macos-latest
+          - macos-15-intel # (the last runner with an Intel CPU: `macos-13` is retired)
           - windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -47,7 +65,11 @@ jobs:
           fi
           rm sdk.tar.xz
       - name: What is made
-        run: julia test/cross/matrix.jl made
+        run: julia test/cross/matrix.jl made/cross
+      - name: A cosmopolitan executable
+        if: ${{ !cancelled() }}
+        continue-on-error: ${{ matrix.os == 'windows-latest' }}
+        run: julia test/cosmopolitan/make.jl made/cosmopolitan
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -79,4 +101,8 @@ jobs:
           path: made
           merge-multiple: true
       - name: Run what was made for this machine
-        run: julia test/cross/run.jl made
+        run: julia test/cross/run.jl made/cross
+      - name: Run the cosmopolitan executables that were made for this architecture
+        if: ${{ !cancelled() }}
+        continue-on-error: ${{ matrix.os == 'windows-latest' }}
+        run: julia test/cosmopolitan/run.jl made/cosmopolitan

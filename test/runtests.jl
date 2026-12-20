@@ -25,3 +25,7 @@ end
 if GROUP == "Integration" || GROUP == "All"
     include("testintegration.jl")
 end
+
+if GROUP == "Cosmopolitan" || GROUP == "All"
+    include("testcosmopolitan.jl")
+end

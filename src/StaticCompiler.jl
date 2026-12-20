@@ -2,16 +2,17 @@ module StaticCompiler
 using GPUCompiler: GPUCompiler
 using LLVM, LLVM.IR, LLVM.Passes
 using Libdl: Libdl
+using LazyArtifacts: LazyArtifacts
 using Clang_jll: Clang_jll
 using LLD_jll: lld
 using StaticTools
 using StaticTools: @symbolcall, @c_str, println
 using Base: BinaryPlatforms.Platform, BinaryPlatforms.HostPlatform
 using Base: BinaryPlatforms.arch, BinaryPlatforms.os_str, BinaryPlatforms.libc_str
-export compile_shlib, compile_executable
+export compile_shlib, compile_executable, compile_cosmopolitan
 export static_code_llvm, static_code_typed, static_code_native, static_llvm_module, compiled_names
 export @override, @consistent_override, @device_override, @print_and_throw
-export StaticTarget, CCToolchain, LLDToolchain
+export StaticTarget, CCToolchain, LLDToolchain, CosmopolitanToolchain
 
 abstract type Toolchain end # (the field of `StaticTarget`; see toolchain.jl)
 
@@ -733,5 +734,7 @@ function mingw_directory(sysroot::AbstractString)
     throw(ArgumentError("`$sysroot` has no `crt2.o`: the `sysroot` of a `:mingw` `LLDToolchain` is a directory that has the `lib` of MinGW-w64 (the `Mingw_jll` artifact for the platform of the target is one)"))
 end
 lld_threads() = Sys.iswindows() ? `--threads=1` : `` # The available `lld` seems to crash when run multithreaded on Windows, so limit it to one thread
+
+include("cosmopolitan.jl")
 
 end # module
