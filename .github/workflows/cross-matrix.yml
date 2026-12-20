@@ -5,8 +5,8 @@ name: Cross-compilation matrix
 #
 # The same jobs also make and run cosmopolitan executables (test/cosmopolitan/make.jl and run.jl), so that each runner is set up once. A cosmopolitan executable is one file for every system (Linux, macOS, Windows, the BSDs) of an
 # architecture: each host makes one for its own architecture, and every host runs all of those that are for its architecture (what Linux made runs on macOS and Windows, and the reverse; AArch64: Linux and macOS (Apple Silicon),
-# x86-64: Linux, macOS (Intel) and Windows). The tools that link are those of `cosmocc`, a lazy artifact (a subset of it, from https://github.com/brenhinkeller/cosmopolitan-artifact-mirror). Windows is not known to work for
-# them yet: its cosmopolitan steps are tried and do not fail the job. What is kept is in `made/cross` and `made/cosmopolitan`.
+# x86-64: Linux, macOS (Intel) and Windows). The tools that link are those of `cosmocc`, a lazy artifact (a subset of it, from https://github.com/brenhinkeller/cosmopolitan-artifact-mirror). What is kept is in `made/cross` and
+# `made/cosmopolitan`. A step that fails fails its job, and so the workflow: none is allowed to (a Run job that has nothing to run fails too, as it means that what it should run was not made).
 on:
   push:
     branches:
@@ -68,7 +68,6 @@ jobs:
         run: julia test/cross/matrix.jl made/cross
       - name: A cosmopolitan executable
         if: ${{ !cancelled() }}
-        continue-on-error: ${{ matrix.os == 'windows-latest' }}
         run: julia test/cosmopolitan/make.jl made/cosmopolitan
       - uses: actions/upload-artifact@v4
         if: always()
@@ -104,5 +103,4 @@ jobs:
         run: julia test/cross/run.jl made/cross
       - name: Run the cosmopolitan executables that were made for this architecture
         if: ${{ !cancelled() }}
-        continue-on-error: ${{ matrix.os == 'windows-latest' }}
         run: julia test/cosmopolitan/run.jl made/cosmopolitan

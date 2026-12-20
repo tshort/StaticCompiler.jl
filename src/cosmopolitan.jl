@@ -465,6 +465,8 @@ Where Julia's LLVM has no code generator for an architecture (the one that is no
 `target` is a `StaticTarget`, or a vector of them, that are linked by a [`CosmopolitanToolchain`](@ref) (see [`cosmopolitan_static_targets`](@ref)), in place of `cosmocc`, `archs`, `llc` and `cflags`, which make them:
 to choose the CPU and the features of each architecture, for example. The other keywords are those of [`compile_executable`](@ref). The lower-level [`generate_cosmopolitan`](@ref) does not check the signature.
 
+The `name` is also the name of the entry point of the program, so it must not be that of a function of the C library, or `cosmo` (the start of the program of cosmopolitan).
+
 The executable is a shell script and a program at once, which is how it starts on every system: the shell of a terminal runs it directly, but `run` of Julia (which `exec`s) has to be given the shell: ``run(`sh path/name.com`)``, which [`ape_command`](@ref) gives.
 """
 compile_cosmopolitan(f::Function, types=(), args...; also_expose::Vector=Tuple[], kwargs...) = compile_cosmopolitan(vcat(entry_list(f, types), also_expose), args...; kwargs...)

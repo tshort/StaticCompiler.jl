@@ -15,7 +15,11 @@ for made_on in sort(readdir(dir))
     command = Sys.iswindows() ? `$exe` : `/bin/sh $exe`
     out = IOBuffer()
     p = run(pipeline(ignorestatus(command); stdout = out, stderr = devnull))
-    result = p.exitcode == 42 && strip(String(take!(out))) == "Hello from cosmopolitan" ? "ok" : "exit status $(p.exitcode) (42 wanted), or the wrong output"
+    # (what Windows says of the exit status of a cosmopolitan executable is the status in the second byte, as the status that `wait` gives (42 is 10752): that is the status)
+    status = Sys.iswindows() && p.exitcode >= 256 && p.exitcode % 256 == 0 ? p.exitcode >> 8 : p.exitcode
+    output = strip(String(take!(out)))
+    result = status == 42 && output == "Hello from cosmopolitan" ? "ok" :
+             string(status == 42 ? "" : "exit status $(p.exitcode) (42 wanted)", status == 42 || output == "Hello from cosmopolitan" ? "" : ", ", output == "Hello from cosmopolitan" ? "" : "output $(repr(output))")
     push!(rows, (; made_on, result))
 end
 
