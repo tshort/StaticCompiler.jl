@@ -21,18 +21,19 @@ What the command line of `cosmocc` says that matters to a program that is made b
 * `cpu`, `features`: for each architecture, the CPU and the features that the code is made for (`-march=`, `-mcpu=`, `-m<feature>`, `-mno-<feature>`; `-Xx86_64` and `-Xaarch64` before one say which architecture it is for)
 * `ignored`: the flags that were not used (those of the compilation of C: Julia's compiler makes the code)
 """
-struct CosmoccFlags
-    mode::Symbol
-    fastmath::Bool
-    strip::Bool
-    verbose::Bool
-    link::Vector{String}
-    objects::Vector{String}
-    cpu::Dict{String,String}
-    features::Dict{String,Vector{String}}
-    ignored::Vector{String}
+Base.@kwdef struct CosmoccFlags
+    mode::Symbol = :default
+    fastmath::Bool = false
+    strip::Bool = false
+    verbose::Bool = false
+    link::Vector{String} = String[]
+    objects::Vector{String} = String[]
+    cpu::Dict{String,String} = Dict{String,String}()
+    features::Dict{String,Vector{String}} = Dict{String,Vector{String}}()
+    ignored::Vector{String} = String[]
 end
-CosmoccFlags() = CosmoccFlags(:default, false, false, false, String[], String[], Dict{String,String}(), Dict{String,Vector{String}}(), String[])
+# the same flags, with some changed (`CosmoccFlags(flags; strip = true)`)
+CosmoccFlags(f::CosmoccFlags; changes...) = CosmoccFlags(; (name => getfield(f, name) for name in fieldnames(CosmoccFlags))..., changes...)
 Base.:(==)(a::CosmoccFlags, b::CosmoccFlags) = all(getfield(a, i) == getfield(b, i) for i in 1:fieldcount(CosmoccFlags))
 
 # the architectures that the executables run on (what `cosmocc` has)
@@ -131,7 +132,7 @@ function cosmocc_flags(args)
         end
     end
     isempty(ignored) || @warn "Flags of `cosmocc` that are not used for a program that is made by Julia's compiler: $(join(ignored, ' '))" maxlog = 1
-    return CosmoccFlags(mode, fastmath, strip, verbose, link, objects, cpu, features, ignored)
+    return CosmoccFlags(; mode, fastmath, strip, verbose, link, objects, cpu, features, ignored)
 end
 cosmocc_flags(flags::CosmoccFlags) = flags
 
