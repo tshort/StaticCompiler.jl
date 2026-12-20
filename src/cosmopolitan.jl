@@ -150,9 +150,17 @@ end
 CosmopolitanToolchain(root::AbstractString = cosmocc_root(); flags = ``) = CosmopolitanToolchain(String(root), cosmocc_flags(flags))
 Base.:(==)(a::CosmopolitanToolchain, b::CosmopolitanToolchain) = a.root == b.root && a.flags == b.flags
 
+"""
+    ape_command(path) -> Cmd
+
+The command that runs a cosmopolitan executable (an "APE"/"Actually Portable Executable"), including  the `cosmocc` tools themselves.
+
+For executables compiled to support Windows, this starts with a shell script on all other systems, which the shell runs where the OS would complain.
+"""
+ape_command(path::AbstractString) = Sys.iswindows() ? `$path` : `/bin/sh $path`
+
 # the tool of a `cosmocc` distribution
-# (an APE starts with a shell script, which the shell runs where the system would not: `execve` fails with `ENOEXEC` on macOS, Linux without the loader and the BSDs. Windows runs it as the program that it also is)
-cosmo_bin(tc::CosmopolitanToolchain, name::AbstractString) = Sys.iswindows() ? `$(joinpath(tc.root, "bin", name))` : `/bin/sh $(joinpath(tc.root, "bin", name))`
+cosmo_bin(tc::CosmopolitanToolchain, name::AbstractString) = ape_command(joinpath(tc.root, "bin", name))
 cosmo_file(tc::CosmopolitanToolchain, name::AbstractString) = joinpath(tc.root, "bin", name)
 
 # the directory of the libraries of an architecture, for the mode of the toolchain
@@ -172,16 +180,16 @@ cosmo_red_zone(::Any) = false
 cosmo_systems(tc::CosmopolitanToolchain) = tc.flags.mode === :sysv ? "linux+mac+bsd" : tc.flags.mode in (:optlinux, :tinylinux) ? "linux" : "-1"
 
 """
-    cosmocc_root(root = nothing) -> String
+    cosmocc_root(cosmocc = nothing) -> String
 
 The directory of a `cosmocc` distribution (the unpacked `cosmocc.zip` of <https://cosmo.zip/pub/cosmocc/>, which has `bin`, `x86_64-linux-cosmo` and `aarch64-linux-cosmo`). It is the first that is found of
-1. `root`, if it is given (an error if it is not a distribution),
-2. the directory in the environment variable `COSMOCC` (an error if it is not a distribution),
+1. `cosmocc`, if it is given: the directory, or the `cosmocc` of its `bin` (an error if it is not a distribution),
+2. the directory in the environment variable `COSMOCC` (or the `cosmocc` of its `bin`; an error if it is not a distribution),
 3. the directory that has the `cosmocc` that is on the `PATH`, if it is a distribution that has what is needed to link,
 4. the part of `cosmocc` that is needed to link, which is downloaded when it is first needed (a lazy artifact, mirrored at <https://github.com/brenhinkeller/cosmopolitan-artifact-mirror>; about 64 MB, 200 MB unpacked).
 """
-function cosmocc_root(root::Union{AbstractString,Nothing} = nothing)
-    root === nothing || return checked_cosmocc(root)
+function cosmocc_root(cosmocc::Union{AbstractString,Nothing} = nothing)
+    cosmocc === nothing || return checked_cosmocc(cosmocc)
     env = get(ENV, "COSMOCC", "")
     isempty(env) || return checked_cosmocc(env)
     cc = Sys.which("cosmocc")
@@ -192,10 +200,11 @@ function cosmocc_root(root::Union{AbstractString,Nothing} = nothing)
     return cosmocc_artifact()
 end
 
-# the directory, if it is a `cosmocc` distribution
-function checked_cosmocc(dir::AbstractString)
+# the directory, if it is a `cosmocc` distribution: given as it is, or as the `cosmocc` of its `bin` (which is what `Sys.which("cosmocc")` finds)
+function checked_cosmocc(path::AbstractString)
+    dir = isfile(path) ? dirname(dirname(realpath(path))) : path
     missing = missing_cosmo_files(dir)
-    isnothing(missing) || throw(ArgumentError("`$dir` is not a `cosmocc` distribution: it has no `$missing` (the directory is the unpacked `cosmocc.zip`, which has `bin`, `x86_64-linux-cosmo` and `aarch64-linux-cosmo`)"))
+    isnothing(missing) || throw(ArgumentError("`$path` is not a `cosmocc` distribution: it has no `$missing` (the directory is the unpacked `cosmocc.zip`, which has `bin`, `x86_64-linux-cosmo` and `aarch64-linux-cosmo`)"))
     return String(dir)
 end
 
@@ -240,29 +249,37 @@ function cosmo_object(path::AbstractString, arch::AbstractString)
     return mangled
 end
 
-# Link one architecture: the objects are made ready by `fixupobj` of the distribution (which edits them in place), and so is the program that is made
+# what differs between the architectures in the link: the start files that come first (x86-64 has the one that makes the file an APE), the linker script, and the size of a page of the program
+cosmo_start(::Val{:x86_64}, lib, crt) = [joinpath(lib, "ape.o"), joinpath(lib, crt)]
+cosmo_start(::Val{:aarch64}, lib, crt) = [joinpath(lib, crt)]
+cosmo_script(::Val{:x86_64}) = "ape.lds"
+cosmo_script(::Val{:aarch64}) = "aarch64.lds"
+cosmo_page_size(::Val{:x86_64}) = 4096
+cosmo_page_size(::Val{:aarch64}) = 16384
+
+# `fixupobj` of the distribution edits a file in place: the objects of the program before it is linked, and the program that is made
+fixupobj(tc::CosmopolitanToolchain, path::AbstractString) = cosmo_run(tc, `$(cosmo_bin(tc, "fixupobj")) $path`)
+
+# Link one architecture: the objects are made ready by `fixupobj` (which edits them in place), and so is the program that is made
 function link(tc::CosmopolitanToolchain, target::StaticTarget, inputs::Vector{String}, output::String; kind::Symbol = :executable, entry = nothing, cflags = ``)
     kind === :executable || throw(ArgumentError("`CosmopolitanToolchain` makes executables, not shared libraries"))
     any(endswith(".ll"), inputs) && throw(ArgumentError("`CosmopolitanToolchain` links objects, not LLVM IR: make the objects (an `llc` for the architecture, if Julia's LLVM does not have it: see `StaticTarget`)"))
     isnothing(entry) || throw(ArgumentError("`CosmopolitanToolchain` links objects that have a `main` already (`entry` is not used)"))
     arch = cosmo_arch(target)
+    arch_type = Val(Symbol(arch))
     lib = cosmo_lib(tc, arch)
     base = joinpath(tc.root, "$arch-linux-cosmo", "lib") # (the libraries of the mode are searched first, and then these: what a mode has not got, as `libm`)
-    for input in inputs
-        cosmo_run(tc, `$(cosmo_bin(tc, "fixupobj")) $input`)
-    end
+    foreach(input -> fixupobj(tc, input), inputs)
     extra = String[cosmo_object(o, arch) for o in tc.flags.objects]
     crt = tc.flags.fastmath ? "crtfastmath.o" : "crt.o"
     # (the linker script of a mode is the default's if it has none: its files are links to those of the default)
-    script(name) = isfile(joinpath(lib, name)) ? joinpath(lib, name) : joinpath(base, name)
+    script = cosmo_script(arch_type)
+    script = isfile(joinpath(lib, script)) ? joinpath(lib, script) : joinpath(base, script)
+    page = cosmo_page_size(arch_type)
     gcc = cosmo_bin(tc, "$arch-linux-cosmo-gcc")
-    flags = `-static -nostdlib -no-pie -fuse-ld=bfd -Wl,-z,noexecstack -Wl,-z,norelro -Wl,--gc-sections -L$lib -L$base`
-    if arch == "x86_64"
-        cosmo_run(tc, `$gcc -o $output $(joinpath(lib, "ape.o")) $(joinpath(lib, crt)) $flags -Wl,-T,$(script("ape.lds")) -Wl,-z,common-page-size=4096 -Wl,-z,max-page-size=16384 $inputs $extra $(tc.flags.link) -lcosmo $cflags`)
-    else
-        cosmo_run(tc, `$gcc -o $output $(joinpath(lib, crt)) $flags -Wl,-T,$(script("aarch64.lds")) -Wl,-z,common-page-size=16384 -Wl,-z,max-page-size=16384 $inputs $extra $(tc.flags.link) -lcosmo $cflags`)
-    end
-    cosmo_run(tc, `$(cosmo_bin(tc, "fixupobj")) $output`)
+    cosmo_run(tc, `$gcc -o $output $(cosmo_start(arch_type, lib, crt)) -static -nostdlib -no-pie -fuse-ld=bfd -Wl,-z,noexecstack -Wl,-z,norelro -Wl,--gc-sections -L$lib -L$base
+                   -Wl,-T,$script -Wl,-z,common-page-size=$page -Wl,-z,max-page-size=16384 $inputs $extra $(tc.flags.link) -lcosmo $cflags`)
+    fixupobj(tc, output)
     return output
 end
 
@@ -289,13 +306,13 @@ end
 
 """
 ```julia
-cosmopolitan_target(toolchain::CosmopolitanToolchain, arch; llc = nothing, retarget = true) -> StaticTarget
+cosmopolitan_static_target(toolchain::CosmopolitanToolchain, arch; llc = nothing, retarget = true) -> StaticTarget
 ```
 
 The target of one architecture of a cosmopolitan executable (`"x86_64"` or `"aarch64"`): Linux, linked by `toolchain`, and made for the CPU and the features that its flags say, with what cosmopolitan asks of the code: on AArch64 the registers `x18` (the platform register) and
 `x28` (the thread's own data, which the C library keeps in it) are not used by the program. (On x86-64 there is no red zone: see [`cosmopolitan_finalize`](@ref).) `llc` makes the objects of an architecture that Julia's LLVM has not the code generator for.
 """
-function cosmopolitan_target(tc::CosmopolitanToolchain, arch::AbstractString; llc = nothing, retarget = true)
+function cosmopolitan_static_target(tc::CosmopolitanToolchain, arch::AbstractString; llc = nothing, retarget = true)
     arch in COSMOPOLITAN_ARCHS || throw(ArgumentError("`arch` is `\"x86_64\"` or `\"aarch64\"`, not `$(repr(arch))`"))
     features = copy(get(tc.flags.features, arch, String[]))
     arch == "aarch64" && append!(features, ("+reserve-x18", "+reserve-x28"))
@@ -310,60 +327,137 @@ cosmopolitan is made without it, and so is what links with it, unless the librar
 """
 function cosmopolitan_finalize(tc::CosmopolitanToolchain, arch::AbstractString; llvm_finalize = nothing)
     return function (mod)
-        if arch == "x86_64" && !cosmo_red_zone(tc)
-            for fn in LLVM.functions(mod)
-                LLVM.isdeclaration(fn) || push!(LLVM.function_attributes(fn), LLVM.EnumAttribute("noredzone"))
-            end
-        end
+        arch == "x86_64" && !cosmo_red_zone(tc) && noredzone!(mod)
         isnothing(llvm_finalize) || llvm_finalize(mod)
     end
 end
 
 """
+    noredzone!(mod::LLVM.Module) -> mod
+
+Every function that the module defines has no red zone (the attribute `noredzone`): the code does not use the space below the stack pointer without moving it, which a handler of a signal that runs on the stack of the program would write in.
+"""
+function noredzone!(mod::LLVM.Module)
+    for fn in LLVM.functions(mod)
+        LLVM.isdeclaration(fn) || push!(LLVM.function_attributes(fn), LLVM.EnumAttribute("noredzone"))
+    end
+    return mod
+end
+
+# the architectures of an executable, checked
+function cosmopolitan_archs(archs)
+    archs = unique(String[triple_arch(String(a)) for a in archs])
+    (!isempty(archs) && all(in(COSMOPOLITAN_ARCHS), archs)) || throw(ArgumentError("the `archs` of cosmopolitan are `\"x86_64\"` and `\"aarch64\"`, not $(repr(collect(archs)))"))
+    return archs
+end
+
+"""
+```julia
+cosmopolitan_static_targets(toolchain::CosmopolitanToolchain, archs = ("x86_64", "aarch64"); llc = Dict(), retarget = true) -> Vector{StaticTarget}
+```
+
+The [`cosmopolitan_static_target`](@ref) of each of the architectures `archs`, with its `llc` from the `Dict` by architecture. These are the targets of the executable that [`generate_cosmopolitan`](@ref) makes, and a `Vector` of them is what it is given.
+"""
+function cosmopolitan_static_targets(tc::CosmopolitanToolchain, archs = COSMOPOLITAN_ARCHS; llc = Dict{String,Any}(), retarget = true)
+    return StaticTarget[cosmopolitan_static_target(tc, arch; llc = get(llc, arch, nothing), retarget) for arch in cosmopolitan_archs(archs)]
+end
+
+# The targets of one executable, checked: each is a target of an architecture that cosmopolitan has, which is linked by a cosmopolitan toolchain, and they all have the same one (what the executable is linked with, and what `apelink` is told, is the toolchain's).
+# Where the objects of an architecture can not be made (Julia's LLVM has not the code generator, and no `llc` was given) is said here, and not when the link fails. Gives the toolchain.
+function cosmopolitan_toolchain(targets)
+    isempty(targets) && throw(ArgumentError("a cosmopolitan executable is made for at least one target"))
+    tc = toolchain(first(targets))
+    tc isa CosmopolitanToolchain || throw(ArgumentError("a target of a cosmopolitan executable is linked by a `CosmopolitanToolchain` (`cosmopolitan_static_targets` makes them), and the toolchain of `$(target_triple(first(targets)))` is `$(typeof(tc).name.name)`"))
+    archs = String[]
+    for target in targets
+        toolchain(target) == tc || throw(ArgumentError("the targets of one cosmopolitan executable are linked by the same toolchain (root, and flags): `$(target_triple(first(targets)))` and `$(target_triple(target))` are not"))
+        arch = cosmo_arch(target)
+        arch in archs && throw(ArgumentError("a cosmopolitan executable has one program for each architecture, and there are two for $arch"))
+        push!(archs, arch)
+        can_emit_object(target) || throw(ArgumentError("Julia's LLVM has no code generator for $arch: give an `llc` of the same version of LLVM that has it (`llc = Dict(\"$arch\" => `/path/to/llc`)`), or leave $arch out"))
+    end
+    return tc
+end
+
+"""
+```julia
+generate_cosmopolitan(make, targets::Vector{StaticTarget}) -> path
+generate_cosmopolitan(f::Function, types = (), path = tempname(), name = fix_name(f); target, cosmocc, archs, llc, cflags, kwargs...)
+generate_cosmopolitan(funcs::Array, path = tempname(), filename = fix_name(first(first(funcs))); target, cosmocc, archs, llc, cflags, llvm_finalize, kwargs...)
+```
+
+The executable of all the `targets` of a cosmopolitan program, as [`generate_executable`](@ref) makes one for a target: the lower-level interface, without the checks of [`compile_cosmopolitan`](@ref) (which has the arguments of the last two, and is the one to use).
+
+The first method is the one that merges what is made for each target, and is what the others are made of. A target is of one architecture, linked by a [`CosmopolitanToolchain`](@ref) that all of them share (see [`cosmopolitan_static_targets`](@ref)), and `make(target)`
+makes the program for it, linked (as an ELF, `name.<arch>.elf`: a `generate_executable`, or what a compiler that is built on this one does), and gives the path of it. The programs are merged by [`apelink`](@ref) into `name.com` next to them,
+which is the result, and what was made for it is removed.
+
+In the other two, the targets are `target` (a `StaticTarget`, or a vector of them: to choose the CPU and the features of each architecture, or its `llc`, for example), or, if there is none, those that `cosmocc`, `archs`, `llc` and `cflags` make (see [`compile_cosmopolitan`](@ref)).
+"""
+function generate_cosmopolitan(make::Function, targets::AbstractVector{<:StaticTarget})
+    tc = cosmopolitan_toolchain(targets)
+    elfs = String[make(target) for target in targets]
+    stem = first(elfs)[1:end-length(".$(cosmo_arch(first(targets))).elf")] # (the path of the program, without what says the architecture)
+    exe = stem * ".com"
+    apelink(tc, elfs, exe)
+    foreach(rm, elfs)
+    rm(stem * ".o"; force = true) # (the object of the last architecture)
+    return exe
+end
+generate_cosmopolitan(f::Function, tt = (), args...; also_expose::Vector = Tuple[], kwargs...) = generate_cosmopolitan(vcat(entry_list(f, tt), also_expose), args...; kwargs...)
+function generate_cosmopolitan(funcs::Union{Array,Tuple}, path::String = tempname(), filename::String = fix_name(first(first(funcs)));
+        target::Union{StaticTarget,AbstractVector{<:StaticTarget},Nothing} = nothing,
+        cosmocc = nothing,
+        archs = nothing,
+        llc = nothing,
+        cflags = nothing,
+        llvm_finalize = nothing,
+        kwargs...
+    )
+    if target === nothing
+        tc = CosmopolitanToolchain(cosmocc_root(cosmocc); flags = something(cflags, ``))
+        targets = cosmopolitan_static_targets(tc, something(archs, COSMOPOLITAN_ARCHS); llc = something(llc, Dict{String,Any}()))
+    else
+        # (what the targets are made of is in the targets)
+        given = [name for (name, value) in (:cosmocc => cosmocc, :archs => archs, :llc => llc, :cflags => cflags) if value !== nothing]
+        isempty(given) || throw(ArgumentError("`target` is the targets of the executable, which say what `$(join(given, "`, `"))` would: give one or the other"))
+        targets = target isa StaticTarget ? [target] : collect(StaticTarget, target)
+    end
+    mkpath(path)
+    exe = generate_cosmopolitan(targets) do target
+        generate_executable(funcs, path, filename; target, llvm_finalize = cosmopolitan_finalize(toolchain(target), cosmo_arch(target); llvm_finalize), kwargs...)
+    end
+    return abspath(exe)
+end
+
+"""
 ```julia
 compile_cosmopolitan(f, types = (), path = pwd(), name = fix_name(f);
-    root = cosmocc_root(),
+    cosmocc = cosmocc_root(),
     archs = ("x86_64", "aarch64"),
     llc = Dict(),
     cflags = ``,
+    target = ...,
     kwargs...
 )
 ```
 
 Compile `f` to a [cosmopolitan](https://justine.lol/cosmopolitan/) executable, `path/name.com`, a single file that runs on Linux, macOS, Windows and the BSDs, on x86-64 and AArch64 (an "actually portable executable").
-The program is compiled once for each of the architectures `archs` and linked with the C library of cosmopolitan by the tools of a `cosmocc` distribution (`root`: see [`cosmocc_root`](@ref), and [`CosmopolitanToolchain`](@ref)).
+The program is compiled once for each of the architectures `archs` and linked with the C library of cosmopolitan by the tools of a `cosmocc` distribution (`cosmocc`: see [`cosmocc_root`](@ref), and [`CosmopolitanToolchain`](@ref)).
+As for [`compile_executable`](@ref), the types of the arguments and of the result are checked first.
 
-`cflags` is a command line of [`cosmocc`](https://cosmo.zip/pub/cosmocc/), of which what matters to a program that Julia's compiler makes is used: `-mtiny` (the tiny libraries: programs about half the size), `-s` (no symbol table), `-Xx86_64-mavx2` and
-`-Xaarch64-march=armv8.2-a` (what the code of an architecture is made for), `-l` and `-Wl,` for the linker, and objects that `cosmocc -c` made. See [`cosmocc_flags`](@ref).
+`cflags` is a command line of [`cosmocc`](https://cosmo.zip/pub/cosmocc/), of which what matters to a program that Julia's compiler makes is used (``cflags = `-mtiny -s` `` makes programs about half the size): see [`cosmocc_flags`](@ref).
 
 Where Julia's LLVM has no code generator for an architecture (the one that is not the host's), an `llc` of the version of LLVM that Julia has is needed for it: `llc = Dict("x86_64" => `/path/to/llc`)`.
-The other keywords are those of [`compile_executable`](@ref).
+`target` is a `StaticTarget`, or a vector of them, that are linked by a [`CosmopolitanToolchain`](@ref) (see [`cosmopolitan_static_targets`](@ref)), in place of `cosmocc`, `archs`, `llc` and `cflags`, which make them:
+to choose the CPU and the features of each architecture, for example. The other keywords are those of [`compile_executable`](@ref). The lower-level [`generate_cosmopolitan`](@ref) does not check the signature.
 
-The executable is a shell script and a program at once, which is how it starts on every system: the shell of a terminal runs it directly, but `run` of Julia (which `exec`s) has to be given the shell: ``run(`sh path/name.com`)``.
+The executable is a shell script and a program at once, which is how it starts on every system: the shell of a terminal runs it directly, but `run` of Julia (which `exec`s) has to be given the shell: ``run(`sh path/name.com`)``, which [`ape_command`](@ref) gives.
 """
 compile_cosmopolitan(f::Function, types=(), args...; also_expose::Vector=Tuple[], kwargs...) = compile_cosmopolitan(vcat(entry_list(f, types), also_expose), args...; kwargs...)
-function compile_cosmopolitan(funcs::Union{Array,Tuple}, path::String=pwd(), filename::String=fix_name(first(first(funcs)));
-        root = nothing,
-        archs = COSMOPOLITAN_ARCHS,
-        llc = Dict{String,Any}(),
-        cflags = ``,
-        llvm_finalize = nothing,
-        kwargs...
-    )
-    tc = CosmopolitanToolchain(cosmocc_root(root); flags = cflags)
-    archs = collect(String, archs)
-    all(in(COSMOPOLITAN_ARCHS), archs) && !isempty(archs) || throw(ArgumentError("`archs` are `\"x86_64\"` and `\"aarch64\"`, not $(repr(archs))"))
-    mkpath(path)
-    elfs = String[]
-    for arch in archs
-        target = cosmopolitan_target(tc, arch; llc = get(llc, arch, nothing))
-        isnothing(target.llc) && !julia_llvm_has(target_triple(target)) &&
-            throw(ArgumentError("Julia's LLVM has no code generator for $arch: give an `llc` of the same version of LLVM that has it (`llc = Dict(\"$arch\" => `/path/to/llc`)`), or leave $arch out of `archs`"))
-        push!(elfs, generate_executable(funcs, path, filename; target, llvm_finalize = cosmopolitan_finalize(tc, arch; llvm_finalize), kwargs...))
-    end
-    output = joinpath(abspath(path), filename * ".com")
-    apelink(tc, elfs, output)
-    foreach(rm, elfs)
-    rm(joinpath(path, filename * ".o"); force = true) # (the object of the last architecture)
-    return output
+function compile_cosmopolitan(funcs::Union{Array,Tuple}, path::String = pwd(), filename::String = fix_name(first(first(funcs))); kwargs...)
+    (f, types) = first(funcs)
+    tt = check_signature(f, types; allow_void = false)
+    tt == Tuple{} || tt == Tuple{Int, Ptr{Ptr{UInt8}}} || @warn "input type signature $types should be either `()` or `(Int, Ptr{Ptr{UInt8}})` for standard executables"
+    return generate_cosmopolitan(funcs, path, filename; kwargs...)
 end

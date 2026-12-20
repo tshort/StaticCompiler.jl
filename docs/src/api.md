@@ -43,6 +43,7 @@ StaticCompiler.generate_obj
 StaticCompiler.retarget!
 StaticCompiler.generate_ir
 StaticCompiler.generate_executable
+StaticCompiler.generate_cosmopolitan
 StaticCompiler.generate_shlib
 StaticCompiler.generate_shlib_fptr
 StaticCompiler.emit_object
@@ -67,7 +68,10 @@ StaticCompiler.mingw_sysroot
 StaticCompiler.cosmocc_root
 StaticCompiler.cosmocc_flags
 StaticCompiler.CosmoccFlags
-StaticCompiler.cosmopolitan_target
+StaticCompiler.cosmopolitan_static_target
+StaticCompiler.cosmopolitan_static_targets
 StaticCompiler.cosmopolitan_finalize
+StaticCompiler.noredzone!
 StaticCompiler.apelink
+StaticCompiler.ape_command
 ```

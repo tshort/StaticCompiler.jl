@@ -92,7 +92,7 @@ The [`cross-matrix.yml`](https://github.com/tshort/StaticCompiler.jl/blob/master
 
 ## Cosmopolitan executables
 
-[`compile_cosmopolitan`](@ref) makes one file that runs on Linux, macOS, Windows and the BSDs, on x86-64 and AArch64, by compiling for both architectures and linking with the C library of [cosmopolitan](https://justine.lol/cosmopolitan/). It links with the tools of [`cosmocc`](https://cosmo.zip/pub/cosmocc/): the directory of an unpacked `cosmocc.zip` given as `root`, or in the environment variable `COSMOCC`, or the one that has the `cosmocc` on the `PATH`. If there is none, the part of `cosmocc` that is needed to link (about 64 MB, mirrored at [brenhinkeller/cosmopolitan-artifact-mirror](https://github.com/brenhinkeller/cosmopolitan-artifact-mirror)) is downloaded, once, as a lazy artifact.
+[`compile_cosmopolitan`](@ref) makes one file that runs on Linux, macOS, Windows and the BSDs, on x86-64 and AArch64, by compiling for both architectures and linking with the C library of [cosmopolitan](https://justine.lol/cosmopolitan/). It links with the tools of [`cosmocc`](https://cosmo.zip/pub/cosmocc/): the directory of an unpacked `cosmocc.zip` given as `cosmocc`, or in the environment variable `COSMOCC`, or the one that has the `cosmocc` on the `PATH`. If there is none, the part of `cosmocc` that is needed to link (about 64 MB, mirrored at [brenhinkeller/cosmopolitan-artifact-mirror](https://github.com/brenhinkeller/cosmopolitan-artifact-mirror)) is downloaded, once, as a lazy artifact.
 
 ```julia
 julia> compile_cosmopolitan(hello, (), "./", "hello")

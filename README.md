@@ -61,7 +61,36 @@ For an [`LLDToolchain`](@ref), supported target flavors include:
 * `:wasm` for WebAssembly (more experimental)
 Julia's LLVM contains the code generators for its own architecture and for WebAssembly only. For any other architecture, the IR can be made (`llvm_to_clang = true` / `generate_ir`), and `StaticTarget(...; llc = "/path/to/llc")` makes the object with an `llc` that has the desired backend for the same LLVM version.
 
-The [`cross-matrix.yml`](.github/workflows/cross-matrix.yml) CI workfoow tests cross-compilation to and from Linux (x86-64 and AArch64), macOS, and Windows.
+The [`cross-matrix.yml`](.github/workflows/cross-matrix.yml) CI workflow tests cross-compilation to and from Linux (x86-64 and AArch64), macOS, and Windows, and cosmopolitan executables (below) made on each and run on the others.
+
+### Cosmopolitan executables
+
+[`compile_cosmopolitan`](@ref) makes a single file that can potentially run on Linux, macOS, Windows, and the BSDs, on both x86-64 and AArch64, by compiling for both architectures and linking with the C library of [cosmopolitan](https://justine.lol/cosmopolitan/) (an ["Actually Portable Executable"](https://justine.lol/ape.html)):
+
+```julia
+julia> using StaticCompiler, StaticTools
+
+julia> hello() = println(c"Hello, world!")
+
+julia> compile_cosmopolitan(hello, (), "./", "hello"; archs = ("x86_64",), cflags = `-mtiny -s`) # cflags are cosmocc flags
+"/Users/user/hello.com"
+
+shell> ./hello.com # may require `sh` in front to start as a shell script
+Hello, world!
+```
+
+The linker and libraries are those of [`cosmocc`](https://cosmo.zip/pub/cosmocc/).
+You may specify your own cosmocc with the `cosmocc` keyword argument to `compile_cosmopolitan` (or by setting the environment variable `COSMOCC`, or adding `cosmocc` to your `PATH`), else the necessary parts will be downloaded as a LazyArtifact.
+
+The resulting file should work across major OSes and, by default, attempts to target both x86-64 and AArch64 (see the `archs` keyword argument), but note that such cross-architecture builds require an LLVM installation that can target both archictures, while Julia's LLVM typically only supports the host architecture. 
+Consequently, for cross-architecture APEs, you must specify an alternate `llc` that supports the non-native architecture
+(e.g. `llc = Dict("x86_64" => `/path/to/llc`)` on an AArch64 host).
+This `llc` must be of **the same major LLVM version as Julia's** (`Base.libllvm_version`: 16 for Julia 1.11, 18 for 1.12, ...), and ``llc --version`` lists its backends. Places to get one may include:
+* A system LLVM, which usually has all targets: for example the `llvm-N` packages of [apt.llvm.org](https://apt.llvm.org) on Debian and Ubuntu (`llc-N`), or Homebrew's `llvm` (versioned as `llvm@N`) on macOS, with `N` the version of Julia's LLVM
+* An LLVM built from source with the targets that you need (`-DLLVM_TARGETS_TO_BUILD="X86;AArch64"`), matching Julia's LLVM version.
+* `LLVM_full_jll`, whose artifact for the other architecture has an `llc` (about 2 GB); this is of use mainly on an Apple Silicon Mac, where the x86-64 macOS build runs under Rosetta.
+
+The `.com` binary is started as if it were a shell script on some systems (`sh hello.com`; `./hello.com` from a shell should generally fall back to this, but not every shell does, and from Julia ``run(`sh hello.com`)`` is needed: see `StaticCompiler.ape_command`); a shared library is not possible.
 
 ### Method overlays
 
