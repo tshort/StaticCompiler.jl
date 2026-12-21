@@ -222,8 +222,8 @@ isapple(target::StaticTarget) = occursin(r"apple|darwin|macos"i, target_triple(t
 dlext(target::StaticTarget) = isapple(target) ? "dylib" : iswindows(target) ? "dll" : "so"
 
 # Whether the IR has to go through an external compiler (`clang`, `llc`) to be an object: on Windows (always), or where Julia's LLVM has no code generator for the target
-# (An `LLDToolchain` links objects, which IR is not: for it an object that cannot be made says so, by `generate_obj`, and does not go on as IR.)
-needs_ir(target::StaticTarget) = (iswindows(target) || !can_emit_object(target)) && !(target.toolchain isa LLDToolchain)
+# (An `LLDToolchain` or `CosmopolitanToolchain` links objects, which IR is not: for it an object that cannot be made says so, by `generate_obj`, and does not go on as IR.)
+needs_ir(target::StaticTarget) = (iswindows(target) || !can_emit_object(target)) && !(target.toolchain isa Union{LLDToolchain,CosmopolitanToolchain})
 
 # The architecture and the operating system that a triple says (not by `Platform`, which does not parse every triple that LLVM has: `x86_64-w64-windows-gnu`, `wasm64-unknown-unknown`)
 triple_arch(triple::AbstractString) = (arch = String(first(split(triple, '-'))); arch in ("arm64", "aarch64") ? "aarch64" : arch in ("amd64", "x86_64") ? "x86_64" : arch)

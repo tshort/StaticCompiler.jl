@@ -5,6 +5,7 @@
 ```@docs
 compile_executable
 compile_shlib
+compile_cosmopolitan
 ```
 
 ## Inspecting the code
@@ -30,6 +31,7 @@ static_code_native
 StaticTarget
 CCToolchain
 LLDToolchain
+CosmopolitanToolchain
 ```
 
 ## Building blocks
@@ -41,6 +43,7 @@ StaticCompiler.generate_obj
 StaticCompiler.retarget!
 StaticCompiler.generate_ir
 StaticCompiler.generate_executable
+StaticCompiler.generate_cosmopolitan
 StaticCompiler.generate_shlib
 StaticCompiler.generate_shlib_fptr
 StaticCompiler.emit_object
@@ -62,4 +65,13 @@ StaticCompiler.glibc_sysroot
 StaticCompiler.glibc_version
 StaticCompiler.macos_sdk
 StaticCompiler.mingw_sysroot
+StaticCompiler.cosmocc_dir
+StaticCompiler.cosmocc_flags
+StaticCompiler.CosmoccFlags
+StaticCompiler.cosmopolitan_static_target
+StaticCompiler.cosmopolitan_static_targets
+StaticCompiler.cosmopolitan_finalize
+StaticCompiler.noredzone!
+StaticCompiler.apelink
+StaticCompiler.ape_command
 ```

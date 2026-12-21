@@ -18,14 +18,13 @@ jobs:
       fail-fast: false
       matrix:
         version:
-          - '1.11'
           - '1'
         os:
           - ubuntu-latest
           - macOS-latest
           - windows-latest
         arch:
-          - x64
+          - 'default'
         group:
           - Integration
     steps:

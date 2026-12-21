@@ -90,6 +90,20 @@ The toolchain can be either a [`CCToolchain`](https://github.com/tshort/StaticCo
 
 The [`cross-matrix.yml`](https://github.com/tshort/StaticCompiler.jl/blob/master/.github/workflows/cross-matrix.yml) CI workfoow tests cross-compilation to and from Linux (x86-64 and AArch64), macOS, and Windows.
 
+## Cosmopolitan executables
+
+[`compile_cosmopolitan`](@ref) makes one file that runs on Linux, macOS, Windows and the BSDs, on x86-64 and AArch64, by compiling for both architectures and linking with the C library of [cosmopolitan](https://justine.lol/cosmopolitan/). It links with the tools of [`cosmocc`](https://cosmo.zip/pub/cosmocc/): the directory of an unpacked `cosmocc.zip` given as `cosmocc`, or in the environment variable `COSMOCC`, or the one that has the `cosmocc` on the `PATH`. If there is none, the part of `cosmocc` that is needed to link (about 64 MB, mirrored at [brenhinkeller/cosmopolitan-artifact-mirror](https://github.com/brenhinkeller/cosmopolitan-artifact-mirror)) is downloaded, once, as a lazy artifact.
+
+```julia
+julia> compile_cosmopolitan(hello, (), "./", "hello")
+"/home/user/hello.com"
+
+shell> ./hello.com
+Hello, world!
+```
+
+Julia's LLVM has the code generator for the host's architecture only, so the other one needs an `llc` of the same version of LLVM (`llc = Dict("x86_64" => `/path/to/llc`)`), or `archs = ("aarch64",)` to make the executable for one.
+
 ## Limitations
 
 * GC-tracked allocations and global variables do *not* work with `compile_executable` or `compile_shlib`. This has some interesting consequences, including that all functions _within_ the function you want to compile must either be inlined or return only native types (otherwise Julia would have to allocate a place to put the results, which will fail).
