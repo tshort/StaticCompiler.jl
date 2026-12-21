@@ -1,6 +1,6 @@
 name = "StaticCompiler"
 uuid = "81625895-6c0f-48fc-b932-11a18313743c"
-version = "0.8.3"
+version = "0.8.4"
 authors = ["Tom Short and contributors"]
 
 [deps]

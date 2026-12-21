@@ -149,7 +149,7 @@ end
 module RuntimeStubs
     # the runtime library
     signal_exception() = return
-    malloc(sz) = ccall("extern malloc", llvmcall, Csize_t, (Csize_t,), sz)
+    malloc(sz) = ccall("extern malloc", llvmcall, Ptr{Cvoid}, (Csize_t,), sz)
     report_oom(sz) = return
     report_exception(ex) = return
     report_exception_name(ex) = return

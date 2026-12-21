@@ -599,3 +599,17 @@ itanium_many(a...) = 1
     @test all(name -> occursin(name, bytes), expected)
     @test_throws ArgumentError StaticCompiler.compiled_names(((itanium_add, (Int, Int)),); demangle = :nope)
 end
+
+# The runtime library (`GPUCompiler.runtime_module`: `RuntimeStubs`) is only built by a job that has `libraries = true`, 
+# which StaticCompiler's own jobs do not, but users (and other packages, such as Enzyme) may.
+@testset "Runtime library" begin
+    # Check that the runtime library can be built at all
+    # Every function of the runtime library has to be of the type that GPUCompiler declares for it, 
+    # whether the code uses it or not, or else building it is an error (e.g. "Invalid return type for runtime function 'malloc'")
+    runtime_probe(x::Int) = x + 1
+    job = StaticCompiler.static_job(runtime_probe, Tuple{Int}; libraries = true)
+    @test StaticCompiler.GPUCompiler.JuliaContext() do _
+        mod, _ = StaticCompiler.GPUCompiler.compile(:llvm, job)
+        mod isa LLVM.Module
+    end
+end
