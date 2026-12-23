@@ -657,8 +657,11 @@ function link(tc::CCToolchain, target::StaticTarget, inputs::Vector{String}, out
     ir = any(endswith(".ll"), inputs)
     if ir
         version = match(r"clang version (\d+)", read(ignorestatus(pipeline(`$cc --version`; stderr = devnull)), String))
-        !isnothing(version) && parse(Int, version[1]) < Base.libllvm_version.major &&
+        if isnothing(version)
+            @warn "the C compiler does not appear to be a `clang`, but one is needed to read LLVM IR (`llvm_to_clang = true`). Consider loading `Clang_jll` (`using Clang_jll`), or otherwise specifying a `clang` as `cc`"
+        elseif parse(Int, version[1]) < Base.libllvm_version.major
             @warn "`clang` $(version[1]) is older than Julia's LLVM $(Base.libllvm_version.major) and may not read its IR. Consider loading a modern `Clang_jll` (`using Clang_jll`), or otherwise specifying a newer `cc`"
+        end
     end
     ir && (cflags = `-Wno-override-module $(clang_target_flags(target)) $cflags`)
     if kind === :shared
