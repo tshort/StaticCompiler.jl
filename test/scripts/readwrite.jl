@@ -1,4 +1,4 @@
-using StaticCompiler
+using StaticCompiler, Clang_jll
 using StaticTools
 
 function readwrite(argc::Int, argv::Ptr{Ptr{UInt8}})

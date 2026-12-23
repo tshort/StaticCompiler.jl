@@ -1,4 +1,4 @@
-using StaticCompiler
+using StaticCompiler, Clang_jll
 using StaticTools
 
 function matmul_stack()

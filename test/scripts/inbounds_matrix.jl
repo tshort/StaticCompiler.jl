@@ -1,4 +1,4 @@
-using StaticCompiler
+using StaticCompiler, Clang_jll
 using StaticTools
 
 @inline function mul!(C::MallocArray, A::MallocArray, B::MallocArray)

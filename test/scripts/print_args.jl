@@ -1,4 +1,4 @@
-using StaticCompiler
+using StaticCompiler, Clang_jll
 using StaticTools
 
 function print_args(argc::Int, argv::Ptr{Ptr{UInt8}})
