@@ -498,7 +498,17 @@ end
         @test success(`codesign -v $exe`) # (`lld` signs it: arm64 macOS will not run one that is not signed)
         lib = compile_shlib(mac_main, (Int, Ptr{Ptr{UInt8}}), mktempdir(), "mac_lib"; target)
         @test endswith(lib, ".dylib") && occursin("shared library arm64", read(`file $lib`, String))
+
+        # without an SDK (`sdk = :none`): the system library is not linked, and the library loads and runs
+        plus_one(x::Int) = x + 1
+        target = StaticCompiler.StaticTarget("aarch64-apple-macosx11.0.0"; toolchain = StaticCompiler.LLDToolchain(:darwin; sdk = :none))
+        lib = compile_shlib(plus_one, (Int,), mktempdir(), "plus_one_lib"; target)
+        @test !occursin("libSystem", read(`otool -L $lib`, String))
+        @test ccall(Libdl.dlsym(Libdl.dlopen(lib), "plus_one"), Int, (Int,), 41) == 42
+        @test_throws ArgumentError compile_executable(() -> 0, (), mktempdir(), "no_sdk_exe"; target)
     end
+    @test StaticCompiler.LLDToolchain(:darwin; sdk = :none).sdk === :none && StaticCompiler.LLDToolchain(:darwin).sdk === :auto
+    @test_throws ArgumentError StaticCompiler.LLDToolchain(:darwin; sdk = :some)
 end
 
 @testset "Hooks of a package that makes programs by compile_executable: the same for every toolchain" begin

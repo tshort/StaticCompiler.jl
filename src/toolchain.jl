@@ -39,12 +39,12 @@ const DEFAULT_LLD_LIBS = Dict(
 
 """
 ```julia
-LLDToolchain(flavor; sysroot = nothing, dynamic_linker = nothing, libs = nothing, flags = ``, builtins = true)
+LLDToolchain(flavor; sysroot = nothing, dynamic_linker = nothing, libs = nothing, flags = ``, builtins = true, sdk = :auto)
 ```
 
 Link objects with the `lld` that Julia has, without a C compiler or its driver. `flavor` is
 * `:gnu`: ELF for Linux. The start files and the libraries of the C library are in `sysroot`, a directory that has the `lib` of a glibc (the `Glibc_jll` artifact provides one). See [`glibc_sysroot`](@ref).
-* `:darwin`: Mach-O for macOS. `sysroot` is the path to the SDK (by default that of Xcode `xcrun --show-sdk-path`); where the host has none, an SDK must be given. See [`macos_sdk`](@ref).
+* `:darwin`: Mach-O for macOS. `sysroot` is the path to the SDK (by default that of Xcode `xcrun --show-sdk-path`). A shared library (`kind = :shared`) where there is no SDK is linked without one, with a warning (see `sdk`); an executable needs one. See [`macos_sdk`](@ref).
 * `:mingw`: PE for Windows, with the libraries of MinGW-w64 in `sysroot` (the `Mingw_jll` artifact provides one). See [`mingw_sysroot`](@ref).
 * `:wasm`: WebAssembly, a `.wasm` module.
 
@@ -53,6 +53,7 @@ Keyword arguments include
 * `dynamic_linker` - the dynamic linker to use, as a `String`, or `nothing` to defer to defaults
 * `libs` - the libraries to link against, as a `String`, or `nothing` to defer to defaults
 * `flags` - any optional flags to be passed to the linker
+* `sdk` - for `:darwin`: `:auto` (the default) links with the SDK, and a shared library with none found is linked without it, with a warning; `:none` links a shared library without an SDK (no warning): the system library is not linked, and the symbols that it has are bound when the library is loaded (`-undefined dynamic_lookup`), so a symbol that does not exist is found then, not by the linker. Executables need an SDK.
 * `builtins` - if true, any llvm builtins which the target does not support will be replaced with emulated versions; see [`add_builtins!`](@ref)).
 """
 struct LLDToolchain <: Toolchain
@@ -62,11 +63,14 @@ struct LLDToolchain <: Toolchain
     libs::Vector{String}
     flags::Cmd
     builtins::Bool
+    sdk::Symbol
 end
-function LLDToolchain(flavor::Symbol; sysroot = nothing, dynamic_linker = nothing, libs = nothing, flags = ``, builtins::Bool = true)
+LLDToolchain(flavor, sysroot, dynamic_linker, libs, flags, builtins) = LLDToolchain(flavor, sysroot, dynamic_linker, libs, flags, builtins, :auto)
+function LLDToolchain(flavor::Symbol; sysroot = nothing, dynamic_linker = nothing, libs = nothing, flags = ``, builtins::Bool = true, sdk::Symbol = :auto)
+    sdk in (:auto, :none) || throw(ArgumentError("`sdk` is `:auto` or `:none`, not `$(repr(sdk))`"))
     flavor in keys(DEFAULT_LLD_LIBS) || throw(ArgumentError("the flavor of `LLDToolchain` is `:gnu`, `:darwin`, `:mingw` or `:wasm`, not `$(repr(flavor))`"))
     libs === nothing && (libs = DEFAULT_LLD_LIBS[flavor])
-    return LLDToolchain(flavor, isnothing(sysroot) ? nothing : String(sysroot), isnothing(dynamic_linker) ? nothing : String(dynamic_linker), String.(libs), flags isa Cmd ? flags : `$flags`, builtins)
+    return LLDToolchain(flavor, isnothing(sysroot) ? nothing : String(sysroot), isnothing(dynamic_linker) ? nothing : String(dynamic_linker), String.(libs), flags isa Cmd ? flags : `$flags`, builtins, sdk)
 end
 
 # Ensure toolchain is either a Toolchain or Nothing
@@ -138,10 +142,15 @@ Where the host has neither, the SDK is given to `LLDToolchain` as `sysroot`: App
 [phracker/MacOSX-SDKs](https://github.com/phracker/MacOSX-SDKs), which BinaryBuilder uses).
 """
 function macos_sdk()
-    haskey(ENV, "SDKROOT") && return ENV["SDKROOT"]
-    sdk = xcode_sdk()
+    sdk = find_macos_sdk()
     isnothing(sdk) || return sdk
     throw(ArgumentError("no SDK of macOS is known: give `sysroot = ...` to `LLDToolchain(:darwin)` (the directory of an SDK, like `MacOSX11.3.sdk`), or set `SDKROOT`"))
+end
+
+# The SDK that `macos_sdk` gives, or `nothing` where none is known
+function find_macos_sdk()
+    haskey(ENV, "SDKROOT") && return ENV["SDKROOT"]
+    return xcode_sdk()
 end
 
 # The SDK of Xcode (`xcrun --show-sdk-path`), or `nothing` where there is none (not a Mac, or no Xcode or Command Line Tools: `xcrun` fails). Asked once: the command takes some milliseconds,

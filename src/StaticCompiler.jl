@@ -699,14 +699,24 @@ function link(tc::LLDToolchain, target::StaticTarget, inputs::Vector{String}, ou
         end
     elseif tc.flavor === :darwin
         # Mach-O: the SDK has the libraries (as `.tbd` stubs) and the headers; the minimum version of the system is the triple's
-        sdk = isnothing(tc.sysroot) ? macos_sdk() : tc.sysroot # (not `something`, which would look for an SDK that a given sysroot makes unneeded)
+        sdk = tc.sdk === :none ? nothing : isnothing(tc.sysroot) ? find_macos_sdk() : tc.sysroot # (not `something`, which would look for an SDK that a given sysroot makes unneeded)
         triple = target_triple(target)
         arch = first(split(triple, '-'))
         arch = arch in ("aarch64", "arm64") ? "arm64" : arch
         m = match(r"macosx?(\d+(?:\.\d+)*)", triple)
         minimum = m === nothing ? "11.0.0" : m.captures[1]
         shared = kind === :shared ? `-dylib -install_name @rpath/$(basename(output))` : `` # (what a dylib is found by, as is usual: not the path that it was made at)
-        run(`$(lld()) -flavor darwin $threads $shared -arch $arch -platform_version macos $minimum $(sdk_version(sdk)) -syslibroot $sdk $inputs $libs -o $output $(tc.flags) $cflags`)
+        if isnothing(sdk)
+            kind === :shared || throw(ArgumentError("an executable for macOS needs an SDK" * (tc.sdk === :none ? " (`sdk = :none` is for shared libraries)" : "") * ": give `sysroot = ...` to `LLDToolchain(:darwin)`, or set `SDKROOT`"))
+            if tc.sdk !== :none
+                @warn "no SDK of macOS is known: the library is linked without one, so the system library is not linked and its symbols are bound when the library is loaded (a symbol that does not exist is found then, not now). Give `sysroot = ...` to `LLDToolchain(:darwin)` or set `SDKROOT` to link with an SDK, or pass `sdk = :none` to link without one and not see this warning." maxlog = 1
+            end
+            extra = filter(!=("System"), tc.libs)
+            isempty(extra) || throw(ArgumentError("linking $(join(extra, ", ")) needs an SDK of macOS: give `sysroot = ...` to `LLDToolchain(:darwin)`, or set `SDKROOT`"))
+            run(`$(lld()) -flavor darwin $threads $shared -arch $arch -platform_version macos $minimum $minimum -undefined dynamic_lookup $inputs -o $output $(tc.flags) $cflags`)
+        else
+            run(`$(lld()) -flavor darwin $threads $shared -arch $arch -platform_version macos $minimum $(sdk_version(sdk)) -syslibroot $sdk $inputs $libs -o $output $(tc.flags) $cflags`)
+        end
     elseif tc.flavor === :mingw
         # PE for Windows, with the start files and the libraries of MinGW-w64: the linker of MinGW is `lld` with the machine of PE that the architecture has
         sysroot = tc.sysroot
