@@ -186,13 +186,18 @@ end
 
 # The toolchain of a target: its own, or the default: the host's C compiler driver
 default_toolchain(::StaticTarget) = CCToolchain(clang())
-toolchain(target::StaticTarget) = isnothing(target.toolchain) ? default_toolchain(target) : target.toolchain # (not `something`, which would find the default, and run `xcrun`, whatever the target has)
+toolchain(target::StaticTarget) = isnothing(target.toolchain) ? default_toolchain(target) : target.toolchain # (not `something`, which would find the default, and run `xcrun`, whatever the toolchain is)
 
-# Generally prefer Clang_jll clang (which should probably be at least as new as Julia's LLVM)
-# and fall back to the system one on platforms where Clang_jll is not available or not expected to work
+# the C compiler of `Clang_jll`, if it is loaded (the extension `StaticCompilerClangExt` defines it)
+function jll_clang end
+
+# Prefer the `clang` of `Clang_jll` where it is loaded (`using Clang_jll`: it is at least as new as Julia's LLVM, and is not a dependency, as it is a large download), and else the system's
 function clang()
-    Clang_jll.is_available() || return `clang` # Fall back to system clang if Clang_jll is not available
-    cmd = Clang_jll.clang()
+    cmd = hasmethod(jll_clang, Tuple{}) ? Base.invokelatest(jll_clang) : nothing
+    if cmd === nothing
+        Sys.which("clang") === nothing && throw(ArgumentError("a C compiler is required, but cannot be found. \n Please either load `Clang_jll` (`using Clang_jll`), \n or install `clang`, or specify a compiler manually."))
+        return `clang`
+    end
     # Clang_jll may not know where to find the macOS SDK (e.g. for `-lSystem`)
     if Sys.isapple() && !haskey(ENV, "SDKROOT")
         sdk = xcode_sdk()
@@ -216,4 +221,15 @@ function default_dynamic_linker(target::StaticTarget)
     a == "x86" && return "/lib64/ld-linux-x86-64.so.2"
     a == "aarch64" && return "/lib/ld-linux-aarch64.so.1"
     throw(ArgumentError("no dynamic linker is known for $(target_triple(target)): give `dynamic_linker` to `LLDToolchain`"))
+end
+# a `MethodError` of the functions that extensions define says what to load
+function __init__()
+    Base.Experimental.register_error_hint(MethodError) do io, exc, argtypes, kwargs
+        if exc.f === glibc_sysroot
+            print(io, "\nThe C library of a Linux target is fetched by an extension of StaticCompiler: load its packages first with `using Glibc_jll, Pkg` (or give `sysroot = ...` a directory that has one).")
+        elseif exc.f === mingw_sysroot
+            print(io, "\nThe libraries of MinGW-w64 are fetched by an extension of StaticCompiler: load its packages first with `using Mingw_jll, Pkg` (or give `sysroot = ...` a directory that has them).")
+        end
+    end
+    return
 end

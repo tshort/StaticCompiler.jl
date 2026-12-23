@@ -3,7 +3,6 @@ using GPUCompiler: GPUCompiler
 using LLVM, LLVM.IR, LLVM.Passes
 using Libdl: Libdl
 using LazyArtifacts: LazyArtifacts
-using Clang_jll: Clang_jll
 using LLD_jll: lld
 using StaticTools
 using StaticTools: @symbolcall, @c_str, println
@@ -690,7 +689,7 @@ function link(tc::LLDToolchain, target::StaticTarget, inputs::Vector{String}, ou
     libs = ["-l$l" for l in tc.libs]
     if tc.flavor === :gnu
         sysroot = tc.sysroot
-        isnothing(sysroot) && throw(ArgumentError("linking for $(target_triple(target)) needs the C library of the target: give `sysroot = ...` to `LLDToolchain(:gnu; ...)`"))
+        isnothing(sysroot) && throw(ArgumentError("linking for $(target_triple(target)) needs the C library of the target: give `sysroot = ...` to `LLDToolchain(:gnu; ...)`, or load the packages that fetch one: `using Glibc_jll, Pkg`"))
         dir = crt_directory(sysroot)
         if kind === :shared
             run(`$(lld()) -flavor gnu $threads -shared -o $output $inputs -L$dir $libs $(tc.flags) $cflags`)
@@ -700,13 +699,13 @@ function link(tc::LLDToolchain, target::StaticTarget, inputs::Vector{String}, ou
         end
     elseif tc.flavor === :darwin
         # Mach-O: the SDK has the libraries (as `.tbd` stubs) and the headers; the minimum version of the system is the triple's
-        sdk = something(tc.sysroot, macos_sdk())
+        sdk = isnothing(tc.sysroot) ? macos_sdk() : tc.sysroot # (not `something`, which would look for an SDK that a given sysroot makes unneeded)
         triple = target_triple(target)
         arch = first(split(triple, '-'))
         arch = arch in ("aarch64", "arm64") ? "arm64" : arch
         m = match(r"macosx?(\d+(?:\.\d+)*)", triple)
         minimum = m === nothing ? "11.0.0" : m.captures[1]
-        shared = kind === :shared ? `-dylib` : ``
+        shared = kind === :shared ? `-dylib -install_name @rpath/$(basename(output))` : `` # (what a dylib is found by, as is usual: not the path that it was made at)
         run(`$(lld()) -flavor darwin $threads $shared -arch $arch -platform_version macos $minimum $(sdk_version(sdk)) -syslibroot $sdk $inputs $libs -o $output $(tc.flags) $cflags`)
     elseif tc.flavor === :mingw
         # PE for Windows, with the start files and the libraries of MinGW-w64: the linker of MinGW is `lld` with the machine of PE that the architecture has
