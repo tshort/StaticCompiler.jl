@@ -353,6 +353,25 @@ end
         @test all(x -> Base.invokelatest(to_int, x) == want(x), xs)
         @test Base.invokelatest(to_int, F(Inf)) == typemax(I) && Base.invokelatest(to_int, -F(Inf)) == (I <: Unsigned ? zero(I) : typemin(I)) # (what is out of the range is the end of it)
     end
+    # (`llvm.powi`, which `@fastmath x^n` makes: `__powidf2` and `__powisf2` where the C runtime has no such function, the same as repeated squaring)
+    powiir = "declare double @llvm.powi.f64.i32(double, i32)\ndefine double @p(double %a, i32 %n) {\n %r = call double @llvm.powi.f64.i32(double %a, i32 %n)\n ret double %r\n}\n"
+    @test StaticCompiler.needed_builtins(powiir, "x86_64-unknown-linux-gnu") == [:POWI_BUILTINS] && isempty(StaticCompiler.needed_builtins(powiir, "aarch64-apple-macosx11.0.0"))
+    function powi_ref(x::T, n::Int32) where {T}
+        r = one(T); a = x; b = n
+        while true
+            isodd(b) && (r *= a)
+            b = b ÷ 2
+            b == 0 && break
+            a *= a
+        end
+        return n < 0 ? 1 / r : r
+    end
+    for (name, F) in (("__powidf2", Float64), ("__powisf2", Float32))
+        callpowi = Core.eval(@__MODULE__, :($(Symbol(:call, name))(a::$F, n::Int32) = Base.llvmcall(($(StaticCompiler.POWI_BUILTINS), $name), $F, Tuple{$F,Int32}, a, n)))
+        @test all(Iterators.product(vcat(rand(F, 20) .* 4 .- 2, F[0, 1, -1, 2, 0.5, NaN, Inf]), Int32[0, 1, 2, 7, -1, -5, 31, -31, typemax(Int32), typemin(Int32)])) do (x, n)
+            isequal(Base.invokelatest(callpowi, x, n), powi_ref(x, n))
+        end
+    end
     # (128-bit division for Windows: the operands by address, and the result a vector of two integers of 64 bits; for Linux the integers themselves)
     windows = StaticCompiler.add_builtins(i128ir, "x86_64-w64-windows-gnu")
     @test all(occursin("define linkonce_odr hidden <2 x i64> @$f(ptr %pa, ptr %pb)", windows) for f in ("__udivti3", "__umodti3", "__divti3", "__modti3"))

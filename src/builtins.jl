@@ -229,6 +229,36 @@ define linkonce_odr hidden i128 @__fix$(sfx)ti($float %f) {
 }
 """
 end
+# `x^n` of a float and an `i32`, by repeated squaring, as compiler-rt has it (`llvm.powi`, which `@fastmath x^n` makes; the code generator calls `__powidf2` and `__powisf2` for an `n` that is not known)
+function powi_builtin(float::String, sfx::String)
+    return """
+define linkonce_odr hidden $float @__powi$(sfx)2($float %a, i32 %b) {
+entry:
+  %recip = icmp slt i32 %b, 0
+  br label %loop
+loop:
+  %x = phi $float [ %a, %entry ], [ %x2, %next ]
+  %n = phi i32 [ %b, %entry ], [ %n2, %next ]
+  %r = phi $float [ 1.0, %entry ], [ %r2, %next ]
+  %odd = and i32 %n, 1
+  %isodd = icmp ne i32 %odd, 0
+  %m = fmul $float %r, %x
+  %r2 = select i1 %isodd, $float %m, $float %r
+  %n2 = sdiv i32 %n, 2
+  %done = icmp eq i32 %n2, 0
+  br i1 %done, label %exit, label %next
+next:
+  %x2 = fmul $float %x, %x
+  br label %loop
+exit:
+  %inv = fdiv $float 1.0, %r2
+  %res = select i1 %recip, $float %inv, $float %r2
+  ret $float %res
+}
+"""
+end
+const POWI_BUILTINS = powi_builtin("double", "df") * powi_builtin("float", "sf")
+
 const LINUX_INT128_FLOAT_BUILTINS = int128_float_builtins("double", "i64", 52, 11, "df") * int128_float_builtins("float", "i32", 23, 8, "sf")
 
 # The same, for the convention of x86-64 Windows: the code generator calls `__udivti3` and the others with the addresses of the two operands (in `rcx` and `rdx`, as the C convention of Windows passes what is larger than a
@@ -418,7 +448,7 @@ module asm "  ret"
 """
 
 # The builtins that the IR needs for the target: the names of the constants above. What the IR has that needs them (`Float16`, the division of `i128`) is `has_half` and `has_i128div`; the system and the architecture are the triple's.
-function needed_builtins(has_half::Bool, has_i128div::Bool, triple::AbstractString, has_i128shift::Bool = false, has_i128conv::Bool = false)
+function needed_builtins(has_half::Bool, has_i128div::Bool, triple::AbstractString, has_i128shift::Bool = false, has_i128conv::Bool = false, has_powi::Bool = false)
     family = llvm_family(first(split(triple, '-')))
     needed = Symbol[]
     x86_64 = family == "x86" && startswith(triple, "x86_64")
@@ -428,6 +458,8 @@ function needed_builtins(has_half::Bool, has_i128div::Bool, triple::AbstractStri
     # (the division and the conversions have shifts of their own)
     occursin("linux", triple) && (has_i128shift || has_i128div || has_i128conv) && push!(needed, :LINUX_INT128_SHIFT_BUILTINS)
     occursin("linux", triple) && has_i128conv && push!(needed, :LINUX_INT128_FLOAT_BUILTINS)
+    # (the C runtime of macOS has `__powidf2`; the others do not, where `lld` is the linker)
+    has_powi && !occursin(r"apple|darwin|macos", triple) && push!(needed, :POWI_BUILTINS)
     x86_64 && occursin(r"windows|mingw", triple) && has_i128div && push!(needed, :WINDOWS_INT128_BUILTINS)
     # (the runtime of MinGW-w64 needs the probe of the stack whatever the program is)
     startswith(triple, "x86_64") && occursin(r"windows|mingw", triple) && push!(needed, :MINGW_X64_BUILTINS)
@@ -436,10 +468,11 @@ end
 # (of the text of IR)
 needed_builtins(text::AbstractString, triple::AbstractString) =
     needed_builtins(occursin(r"\bhalf\b", text), occursin(r"\b(udiv|sdiv|urem|srem) i128\b", text), triple, occursin(r"\b(shl|lshr|ashr) i128\b", text),
-                    occursin(r"\b(sitofp|uitofp) i128\b", text) || occursin(r"\b(fptosi|fptoui) [^\n]* to i128\b", text))
+                    occursin(r"\b(sitofp|uitofp) i128\b", text) || occursin(r"\b(fptosi|fptoui) [^\n]* to i128\b", text),
+                    occursin("@llvm.powi.", text))
 # (of a module: by its instructions, without printing it)
 function needed_builtins(mod::LLVM.Module, triple::AbstractString)
-    has_half = has_i128div = has_i128shift = has_i128conv = false
+    has_half = has_i128div = has_i128shift = has_i128conv = has_powi = false
     for f in LLVM.functions(mod), bb in LLVM.blocks(f), inst in LLVM.instructions(bb)
         has_half = has_half || mentions_half(LLVM.value_type(inst)) || any(op -> mentions_half(LLVM.value_type(op)), LLVM.operands(inst))
         if !has_i128div && LLVM.opcode(inst) in (LLVM.API.LLVMUDiv, LLVM.API.LLVMSDiv, LLVM.API.LLVMURem, LLVM.API.LLVMSRem)
@@ -455,9 +488,13 @@ function needed_builtins(mod::LLVM.Module, triple::AbstractString)
             ty = LLVM.opcode(inst) in (LLVM.API.LLVMSIToFP, LLVM.API.LLVMUIToFP) ? LLVM.value_type(first(LLVM.operands(inst))) : LLVM.value_type(inst)
             has_i128conv = ty isa LLVM.IntegerType && LLVM.width(ty) == 128
         end
-        has_half && has_i128div && has_i128shift && has_i128conv && break
+        if !has_powi && inst isa LLVM.CallInst
+            callee = LLVM.called_operand(inst)
+            has_powi = callee isa LLVM.Function && startswith(LLVM.name(callee), "llvm.powi.")
+        end
+        has_half && has_i128div && has_i128shift && has_i128conv && has_powi && break
     end
-    return needed_builtins(has_half, has_i128div, triple, has_i128shift, has_i128conv)
+    return needed_builtins(has_half, has_i128div, triple, has_i128shift, has_i128conv, has_powi)
 end
 # (a `half`, or a vector of them)
 mentions_half(ty::LLVM.LLVMType) = ty isa LLVM.HalfType || (ty isa LLVM.VectorType && LLVM.eltype(ty) isa LLVM.HalfType)
