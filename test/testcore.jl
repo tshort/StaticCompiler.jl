@@ -307,7 +307,7 @@ end
     # what a program needs that a C runtime library has: found by what the IR says, for the target
     i128ir = "define i128 @f(i128 %a, i128 %b) {\n %r = udiv i128 %a, %b\n ret i128 %r\n}\n"
     halfir = "define float @g(half %a) {\n %r = fpext half %a to float\n ret float %r\n}\n"
-    @test StaticCompiler.needed_builtins(i128ir, "aarch64-unknown-linux-gnu") == [:LINUX_INT128_BUILTINS]
+    @test StaticCompiler.needed_builtins(i128ir, "aarch64-unknown-linux-gnu") == [:LINUX_INT128_BUILTINS, :LINUX_INT128_SHIFT_BUILTINS] # (the division has shifts of its own)
     @test isempty(StaticCompiler.needed_builtins(i128ir, "aarch64-apple-macosx11.0.0")) # (macOS has them in its C library)
     @test StaticCompiler.needed_builtins("", "x86_64-w64-windows-gnu") == [:MINGW_X64_BUILTINS] && StaticCompiler.needed_builtins("", "x86_64-w64-mingw32") == [:MINGW_X64_BUILTINS] # (the runtime of MinGW has to have the probe of the stack)
     @test isempty(StaticCompiler.needed_builtins("", "x86_64-unknown-linux-gnu")) && occursin("___chkstk_ms:", StaticCompiler.add_builtins("", "x86_64-w64-windows-gnu"))
@@ -326,6 +326,33 @@ end
         wasm = StaticCompiler.add_builtins(halfir, triple)
         @test occursin("define linkonce_odr hidden half @__truncsfhf2(float", wasm) && occursin("define linkonce_odr hidden float @__extendhfsf2(half", wasm) && !occursin("f16c", wasm)
     end
+    # (shifts of 128 bits, which the code generator calls in code that is optimized for size: only for what has them, and the same as the instructions)
+    shiftir = "define i128 @s(i128 %a, i128 %b) {\n %r = lshr i128 %a, %b\n ret i128 %r\n}\n"
+    @test StaticCompiler.needed_builtins(shiftir, "x86_64-unknown-linux-gnu") == [:LINUX_INT128_SHIFT_BUILTINS] && isempty(StaticCompiler.needed_builtins(shiftir, "aarch64-apple-macosx11.0.0"))
+    for (name, f) in (("__ashlti3", (a, n) -> a << n), ("__lshrti3", (a, n) -> a >> n), ("__ashrti3", (a, n) -> reinterpret(UInt128, reinterpret(Int128, a) >> n)))
+        shift = Core.eval(@__MODULE__, :($(Symbol(:call, name))(a::UInt128, n::Int32) = Base.llvmcall(($(StaticCompiler.LINUX_INT128_SHIFT_BUILTINS), $name), UInt128, Tuple{UInt128,Int32}, a, n)))
+        @test all(((a, n),) -> Base.invokelatest(shift, a, n) == f(a, n), [(a, Int32(n)) for a in (rand(UInt128, 20)..., zero(UInt128), typemax(UInt128), UInt128(1) << 127) for n in (0, 1, 63, 64, 65, 127, rand(0:127))])
+    end
+    # (conversions of `i128` to floats and from them, which are calls at any optimization: for what has them, and the same as Julia's, with the ties to even, the ends of the range and the powers of two)
+    convir = "define double @c(i128 %a) {\n %r = sitofp i128 %a to double\n ret double %r\n}\n"
+    backir = "define i128 @d(double %a) {\n %r = fptoui double %a to i128\n ret i128 %r\n}\n"
+    @test StaticCompiler.needed_builtins(convir, "x86_64-unknown-linux-gnu") == [:LINUX_INT128_SHIFT_BUILTINS, :LINUX_INT128_FLOAT_BUILTINS] && StaticCompiler.needed_builtins(backir, "aarch64-unknown-linux-gnu") == [:LINUX_INT128_SHIFT_BUILTINS, :LINUX_INT128_FLOAT_BUILTINS]
+    @test isempty(StaticCompiler.needed_builtins(convir, "aarch64-apple-macosx11.0.0")) && isempty(StaticCompiler.needed_builtins("define float @e(i64 %a) {\n %r = sitofp i64 %a to float\n ret float %r\n}\n", "x86_64-unknown-linux-gnu"))
+    float_ir = StaticCompiler.LINUX_INT128_SHIFT_BUILTINS * StaticCompiler.LINUX_INT128_FLOAT_BUILTINS
+    ties() = UInt128[b + (d % UInt128) for k in 54:127 for p in (24, 53) for j in (0, 1) for d in (-1, 0, 1) for b in ((one(UInt128) << k) | (one(UInt128) << (k - p)) | (UInt128(j) << (k - p + 1)),)]
+    for (name, I, F) in (("__floatuntidf", UInt128, Float64), ("__floattidf", Int128, Float64), ("__floatuntisf", UInt128, Float32), ("__floattisf", Int128, Float32))
+        to_float = Core.eval(@__MODULE__, :($(Symbol(:call, name))(a::$I) = Base.llvmcall(($float_ir, $name), $F, Tuple{$I}, a)))
+        samples = vcat(rand(I, 200), I[0, 1, 2, typemax(I), typemin(I), typemax(I) - 1], I[(one(UInt128) << k) % I for k in 0:127], [x % I for x in ties()])
+        @test all(x -> Base.invokelatest(to_float, x) === F(x), samples)
+    end
+    for (name, F, I) in (("__fixunsdfti", Float64, UInt128), ("__fixdfti", Float64, Int128), ("__fixunssfti", Float32, UInt128), ("__fixsfti", Float32, Int128))
+        to_int = Core.eval(@__MODULE__, :($(Symbol(:call, name))(a::$F) = Base.llvmcall(($float_ir, $name), $I, Tuple{$F}, a)))
+        xs = F[0, -0.0, 0.5, -0.5, 1, -1, 1.9, -1.9, 123456.75, -123456.75]
+        append!(xs, [s * F(ldexp(1 + rand(F), k)) for k in 0:(I <: Signed ? 126 : 127) for s in (1, -1)])
+        want(x) = I <: Unsigned && x < 0 ? zero(I) : unsafe_trunc(I, x)
+        @test all(x -> Base.invokelatest(to_int, x) == want(x), xs)
+        @test Base.invokelatest(to_int, F(Inf)) == typemax(I) && Base.invokelatest(to_int, -F(Inf)) == (I <: Unsigned ? zero(I) : typemin(I)) # (what is out of the range is the end of it)
+    end
     # (128-bit division for Windows: the operands by address, and the result a vector of two integers of 64 bits; for Linux the integers themselves)
     windows = StaticCompiler.add_builtins(i128ir, "x86_64-w64-windows-gnu")
     @test all(occursin("define linkonce_odr hidden <2 x i64> @$f(ptr %pa, ptr %pb)", windows) for f in ("__udivti3", "__umodti3", "__divti3", "__modti3"))
@@ -335,7 +362,7 @@ end
     namedir = "define i32 @half(i32 %a) {\n %r = add i32 %a, 1\n ret i32 %r\n}\n"
     LLVM.@dispose ctx = LLVM.Context() begin
         needed(ir, triple) = (mod = parse(LLVM.Module, ir); try; StaticCompiler.needed_builtins(mod, triple); finally; LLVM.dispose(mod); end)
-        @test needed(i128ir, "aarch64-unknown-linux-gnu") == [:LINUX_INT128_BUILTINS] && isempty(needed(i128ir, "aarch64-apple-macosx11.0.0"))
+        @test needed(i128ir, "aarch64-unknown-linux-gnu") == [:LINUX_INT128_BUILTINS, :LINUX_INT128_SHIFT_BUILTINS] && isempty(needed(i128ir, "aarch64-apple-macosx11.0.0"))
         @test needed(halfir, "x86_64-unknown-linux-gnu") == [:HALF_BUILTINS] && needed(halfir, "wasm64-unknown-unknown") == [:HALF_BUILTINS] && needed(halfir, "x86_64-apple-macosx11.0.0") == [:MACOS_X86_HALF_BUILTINS]
         @test isempty(needed(halfir, "aarch64-unknown-linux-gnu")) && isempty(needed(namedir, "wasm64-unknown-unknown"))
         @test needed("", "x86_64-w64-windows-gnu") == [:MINGW_X64_BUILTINS]

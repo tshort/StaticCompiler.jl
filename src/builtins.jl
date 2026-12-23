@@ -85,6 +85,152 @@ define linkonce_odr hidden i128 @__modti3(i128 %a, i128 %b) {
 }
 """
 
+# 128-bit shifts (`__ashlti3`, `__lshrti3`, `__ashrti3`): the code generator calls them for a shift of `i128` in code that is optimized for size (`small = true`; a program that is optimized for speed has the instructions)
+# Made of shifts of 64 bits and constant ones, that are not calls (a shift of `i128` in them would be a call of themselves). The amount is that of the C functions, an `int`, taken modulo 128
+function int128_shift_builtin(name::String, left::Bool, arithmetic::Bool)
+    return """
+define linkonce_odr hidden i128 @$name(i128 %a, i32 %n) {
+  %b = and i32 %n, 127
+  %lo = trunc i128 %a to i64
+  %h = lshr i128 %a, 64
+  %hi = trunc i128 %h to i64
+  %b64 = zext i32 %b to i64
+  %big = icmp uge i32 %b, 64
+  %s = and i64 %b64, 63
+  %zero = icmp eq i64 %s, 0
+  %inv = sub i64 64, %s
+  %inv63 = and i64 %inv, 63
+$(shift_body(left, arithmetic))
+  %xl = zext i64 %rlo to i128
+  %xh = zext i64 %rhi to i128
+  %xhs = shl i128 %xh, 64
+  %res = or i128 %xhs, %xl
+  ret i128 %res
+}
+"""
+end
+function shift_body(left::Bool, arithmetic::Bool)
+    left && return """
+  %ls = shl i64 %lo, %s
+  %hs = shl i64 %hi, %s
+  %c0 = lshr i64 %lo, %inv63
+  %c = select i1 %zero, i64 0, i64 %c0
+  %hsc = or i64 %hs, %c
+  %rhi = select i1 %big, i64 %ls, i64 %hsc
+  %rlo = select i1 %big, i64 0, i64 %ls"""
+    hs = arithmetic ? "ashr" : "lshr"
+    fill = arithmetic ? "  %sign = ashr i64 %hi, 63\n" : ""
+    return """
+  %hs = $hs i64 %hi, %s
+  %ls = lshr i64 %lo, %s
+  %c0 = shl i64 %hi, %inv63
+  %c = select i1 %zero, i64 0, i64 %c0
+  %lsc = or i64 %ls, %c
+$(fill)  %rlo = select i1 %big, i64 %hs, i64 %lsc
+  %rhi = select i1 %big, i64 $(arithmetic ? "%sign" : "0"), i64 %hs"""
+end
+const LINUX_INT128_SHIFT_BUILTINS = int128_shift_builtin("__ashlti3", true, false) * int128_shift_builtin("__lshrti3", false, false) * int128_shift_builtin("__ashrti3", false, true)
+
+# Conversions between `i128` and `Float64` or `Float32` (`__floattidf`, `__floatuntidf`, `__fixdfti`, `__fixunsdfti`, and for `Float32` `__floattisf`, `__floatuntisf`, `__fixsfti`, `__fixunssfti`): the code
+# generator calls them for any `Int128` or `UInt128` that becomes a float or comes from one, at any optimization. By integer arithmetic of the bits, with no conversion of `i128` in them (and with shifts of `i128`, which
+# are the ones above). To a float the integer is rounded to nearest, ties to even, as the instruction of the CPU does; from a float it is truncated, and a float that is out of range, or not a number, is the end of the range.
+# `float` is the type of the result, `int` the integer of its size, `mant` the bits of its fraction, `expbits` of its exponent, and `sfx` the end of the names.
+function int128_float_builtins(float::String, int::String, mant::Int, expbits::Int, sfx::String)
+    bias = 2^(expbits - 1) - 1
+    emask = 2^expbits - 1
+    fmask = 2^mant - 1
+    hidden = 2^mant
+    return """
+define linkonce_odr hidden $float @__floatunti$sfx(i128 %u) {
+entry:
+  %lz = call i128 @llvm.ctlz.i128(i128 %u, i1 false)
+  %n = sub i128 128, %lz
+  %round = icmp ugt i128 %n, $(mant + 1)
+  br i1 %round, label %rounded, label %exact
+exact:
+  %low = trunc i128 %u to $int
+  %e = uitofp $int %low to $float
+  ret $float %e
+rounded:
+  %s = sub i128 %n, $(mant + 1)
+  %m = lshr i128 %u, %s
+  %bit = shl i128 1, %s
+  %mask = sub i128 %bit, 1
+  %rem = and i128 %u, %mask
+  %hs = sub i128 %s, 1
+  %half = shl i128 1, %hs
+  %gt = icmp ugt i128 %rem, %half
+  %eq = icmp eq i128 %rem, %half
+  %odd1 = and i128 %m, 1
+  %odd = icmp ne i128 %odd1, 0
+  %tie = and i1 %eq, %odd
+  %up = or i1 %gt, %tie
+  %upx = zext i1 %up to i128
+  %m2 = add i128 %m, %upx
+  %mi = trunc i128 %m2 to $int
+  %md = uitofp $int %mi to $float
+  %si = trunc i128 %s to $int
+  %ex = add $int %si, $bias
+  %exs = shl $int %ex, $mant
+  %p = bitcast $int %exs to $float
+  %r = fmul $float %md, %p
+  ret $float %r
+}
+define linkonce_odr hidden $float @__floatti$sfx(i128 %a) {
+  %neg = icmp slt i128 %a, 0
+  %na = sub i128 0, %a
+  %u = select i1 %neg, i128 %na, i128 %a
+  %r = call $float @__floatunti$sfx(i128 %u)
+  %nr = fneg $float %r
+  %res = select i1 %neg, $float %nr, $float %r
+  ret $float %res
+}
+; (the magnitude of a float, truncated: all ones where it is 2^128 or more, or not a number)
+define linkonce_odr hidden i128 @__static_fixmag$sfx($float %f) {
+  %b = bitcast $float %f to $int
+  %e1 = lshr $int %b, $mant
+  %e2 = and $int %e1, $emask
+  %frac = and $int %b, $fmask
+  %sig = or $int %frac, $hidden
+  %ex = sub $int %e2, $bias
+  %small = icmp slt $int %ex, 0
+  %huge = icmp sge $int %ex, 128
+  %bad = or i1 %small, %huge
+  %exc = select i1 %bad, $int 0, $int %ex
+  %sigx = zext $int %sig to i128
+  %exw = zext $int %exc to i128
+  %le = icmp ule i128 %exw, $mant
+  %d1 = sub i128 $mant, %exw
+  %d2 = sub i128 %exw, $mant
+  %r = lshr i128 %sigx, %d1
+  %l = shl i128 %sigx, %d2
+  %v = select i1 %le, i128 %r, i128 %l
+  %v2 = select i1 %small, i128 0, i128 %v
+  %res = select i1 %huge, i128 -1, i128 %v2
+  ret i128 %res
+}
+define linkonce_odr hidden i128 @__fixuns$(sfx)ti($float %f) {
+  %b = bitcast $float %f to $int
+  %neg = icmp slt $int %b, 0
+  %mag = call i128 @__static_fixmag$sfx($float %f)
+  %res = select i1 %neg, i128 0, i128 %mag
+  ret i128 %res
+}
+define linkonce_odr hidden i128 @__fix$(sfx)ti($float %f) {
+  %b = bitcast $float %f to $int
+  %neg = icmp slt $int %b, 0
+  %mag = call i128 @__static_fixmag$sfx($float %f)
+  %over = icmp uge i128 %mag, 170141183460469231731687303715884105728
+  %nm = sub i128 0, %mag
+  %pos = select i1 %over, i128 170141183460469231731687303715884105727, i128 %mag
+  %negv = select i1 %over, i128 -170141183460469231731687303715884105728, i128 %nm
+  %res = select i1 %neg, i128 %negv, i128 %pos
+  ret i128 %res
+}
+"""
+end
+const LINUX_INT128_FLOAT_BUILTINS = int128_float_builtins("double", "i64", 52, 11, "df") * int128_float_builtins("float", "i32", 23, 8, "sf")
+
 # The same, for the convention of x86-64 Windows: the code generator calls `__udivti3` and the others with the addresses of the two operands (in `rcx` and `rdx`, as the C convention of Windows passes what is larger than a
 # register), and reads the result from `xmm0`, as a vector of two integers of 64 bits (as libgcc, which has them, returns what `__int128` is). (Checked with `llc` of LLVM 23.)
 function windows_int128_builtins(text::AbstractString)
@@ -272,13 +418,16 @@ module asm "  ret"
 """
 
 # The builtins that the IR needs for the target: the names of the constants above. What the IR has that needs them (`Float16`, the division of `i128`) is `has_half` and `has_i128div`; the system and the architecture are the triple's.
-function needed_builtins(has_half::Bool, has_i128div::Bool, triple::AbstractString)
+function needed_builtins(has_half::Bool, has_i128div::Bool, triple::AbstractString, has_i128shift::Bool = false, has_i128conv::Bool = false)
     family = llvm_family(first(split(triple, '-')))
     needed = Symbol[]
     x86_64 = family == "x86" && startswith(triple, "x86_64")
     x86_64 && has_half && push!(needed, occursin(r"apple|darwin|macos", triple) ? :MACOS_X86_HALF_BUILTINS : :HALF_BUILTINS)
     family == "wasm" && has_half && push!(needed, :HALF_BUILTINS)
     occursin("linux", triple) && has_i128div && push!(needed, :LINUX_INT128_BUILTINS)
+    # (the division and the conversions have shifts of their own)
+    occursin("linux", triple) && (has_i128shift || has_i128div || has_i128conv) && push!(needed, :LINUX_INT128_SHIFT_BUILTINS)
+    occursin("linux", triple) && has_i128conv && push!(needed, :LINUX_INT128_FLOAT_BUILTINS)
     x86_64 && occursin(r"windows|mingw", triple) && has_i128div && push!(needed, :WINDOWS_INT128_BUILTINS)
     # (the runtime of MinGW-w64 needs the probe of the stack whatever the program is)
     startswith(triple, "x86_64") && occursin(r"windows|mingw", triple) && push!(needed, :MINGW_X64_BUILTINS)
@@ -286,19 +435,29 @@ function needed_builtins(has_half::Bool, has_i128div::Bool, triple::AbstractStri
 end
 # (of the text of IR)
 needed_builtins(text::AbstractString, triple::AbstractString) =
-    needed_builtins(occursin(r"\bhalf\b", text), occursin(r"\b(udiv|sdiv|urem|srem) i128\b", text), triple)
+    needed_builtins(occursin(r"\bhalf\b", text), occursin(r"\b(udiv|sdiv|urem|srem) i128\b", text), triple, occursin(r"\b(shl|lshr|ashr) i128\b", text),
+                    occursin(r"\b(sitofp|uitofp) i128\b", text) || occursin(r"\b(fptosi|fptoui) [^\n]* to i128\b", text))
 # (of a module: by its instructions, without printing it)
 function needed_builtins(mod::LLVM.Module, triple::AbstractString)
-    has_half = has_i128div = false
+    has_half = has_i128div = has_i128shift = has_i128conv = false
     for f in LLVM.functions(mod), bb in LLVM.blocks(f), inst in LLVM.instructions(bb)
         has_half = has_half || mentions_half(LLVM.value_type(inst)) || any(op -> mentions_half(LLVM.value_type(op)), LLVM.operands(inst))
         if !has_i128div && LLVM.opcode(inst) in (LLVM.API.LLVMUDiv, LLVM.API.LLVMSDiv, LLVM.API.LLVMURem, LLVM.API.LLVMSRem)
             ty = LLVM.value_type(inst)
             has_i128div = ty isa LLVM.IntegerType && LLVM.width(ty) == 128
         end
-        has_half && has_i128div && break
+        if !has_i128shift && LLVM.opcode(inst) in (LLVM.API.LLVMShl, LLVM.API.LLVMLShr, LLVM.API.LLVMAShr)
+            ty = LLVM.value_type(inst)
+            has_i128shift = ty isa LLVM.IntegerType && LLVM.width(ty) == 128
+        end
+        if !has_i128conv && LLVM.opcode(inst) in (LLVM.API.LLVMSIToFP, LLVM.API.LLVMUIToFP, LLVM.API.LLVMFPToSI, LLVM.API.LLVMFPToUI)
+            # (the integer is the operand of a conversion to a float, and the result of one from a float)
+            ty = LLVM.opcode(inst) in (LLVM.API.LLVMSIToFP, LLVM.API.LLVMUIToFP) ? LLVM.value_type(first(LLVM.operands(inst))) : LLVM.value_type(inst)
+            has_i128conv = ty isa LLVM.IntegerType && LLVM.width(ty) == 128
+        end
+        has_half && has_i128div && has_i128shift && has_i128conv && break
     end
-    return needed_builtins(has_half, has_i128div, triple)
+    return needed_builtins(has_half, has_i128div, triple, has_i128shift, has_i128conv)
 end
 # (a `half`, or a vector of them)
 mentions_half(ty::LLVM.LLVMType) = ty isa LLVM.HalfType || (ty isa LLVM.VectorType && LLVM.eltype(ty) isa LLVM.HalfType)
@@ -319,7 +478,7 @@ end
     add_builtins!(mod::LLVM.Module, triple::AbstractString) -> mod
 
 Define in the module the builtins that it needs for the target `triple`: the functions that the code generator calls for what the CPU has no instruction for, which a C runtime library (libgcc, compiler-rt) has and an object
-that is linked by `lld` alone has not. Which are needed is what the module says: `i128` division on Linux, `Float16` conversions on x86-64 and WebAssembly.
+that is linked by `lld` alone has not. Which are needed is what the module says: `i128` division, shifts and conversions to and from floats on Linux, `Float16` conversions on x86-64 and WebAssembly.
 """
 function add_builtins!(mod::LLVM.Module, triple::AbstractString)
     for name in needed_builtins(mod, triple)
