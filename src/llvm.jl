@@ -174,7 +174,14 @@ function emit_object_llc(ir::AbstractString, target::StaticTarget)
     mktempdir() do dir
         ll, obj = joinpath(dir, "module.ll"), joinpath(dir, "module.o")
         write(ll, ir)
-        run(`$(target.llc) -O2 -filetype=obj -mtriple=$(m.triple) -mcpu=$(isempty(m.cpu) ? "generic" : m.cpu) -mattr=$(m.features) -relocation-model=pic $ll -o $obj`)
+        cpu = isempty(m.cpu) ? "generic" : m.cpu
+        if !isnothing(target.opt)
+            # (optimized for the CPU first, as the vectorizer of Julia's LLVM does not know the CPU of an architecture that it has no code generator for: the `opt` of that LLVM does)
+            bc = joinpath(dir, "module.bc")
+            run(`$(target.opt) -mtriple=$(m.triple) -mcpu=$cpu -mattr=$(m.features) $ll -o $bc`)
+            ll = bc
+        end
+        run(`$(target.llc) -O2 -filetype=obj -mtriple=$(m.triple) -mcpu=$cpu -mattr=$(m.features) -relocation-model=pic $ll -o $obj`)
         return read(obj)
     end
 end

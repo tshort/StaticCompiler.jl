@@ -15,7 +15,7 @@ end
     StaticTarget(platform_or_triple) # Specific target with generic CPU (a `Base.BinaryPlatforms.Platform` or a triple string)
     StaticTarget(platform_or_triple, cpu::String) # Specific target with specific CPU
     StaticTarget(platform_or_triple, cpu::String, features::String) # Specific target with specific CPU and features
-    StaticTarget(target::StaticTarget; toolchain, llc, julia_runtime, can_throw) # A copy with some of those changed
+    StaticTarget(target::StaticTarget; toolchain, llc, opt, julia_runtime, can_throw) # A copy with some of those changed
 ```
 A target for the compilation: what the program is made for (`machine`, the triple, the CPU and the features), how it is linked (`toolchain`), and what the compiled code may do (`julia_runtime`, `can_throw`).
 By default `StaticTarget()` is the native target. The keywords of the constructors are
@@ -23,7 +23,7 @@ By default `StaticTarget()` is the native target. The keywords of the constructo
 * `toolchain`: how the target is linked: a [`CCToolchain`](@ref) (a C compiler: a `String` or a `Cmd` is the compiler of one) or an [`LLDToolchain`](@ref); the default is the host's `clang`.
 * `julia_runtime = false`: whether the code may call the runtime of Julia.
 * `can_throw = true`: whether the code may throw errors (a function that cannot, is compiled without the machinery for it).
-* `retarget = false`, `llc = nothing`: see below.
+* `retarget = false`, `llc = nothing`, `opt = nothing`: see below.
 
 Beware that currently the compilation assumes that the code is on the host so platform specific code like:
 ```julia
@@ -34,7 +34,7 @@ does not behave as expected.
 **Retargeting.** Julia's code generation makes the IR for the `machine` of the target, unless the target is retargeted. If the target is not the host's (`retarget = true`, or `retarget = host`, a `StaticTarget` whose machine is
 the one to make the IR for; and always where Julia's LLVM has no code generator for the target: x86-64 on a build of Julia that has only AArch64 and WebAssembly, say), the IR is made for the host and then given the target's triple, without
 the host's CPU or features (see [`retarget!`](@ref)): IR can be made for it (`generate_ir`, `llvm_to_clang = true`), and the object is made by the code generator of Julia's LLVM if it has one for the triple, else by the external `llc`
-(a `Cmd` or a path, of the LLVM version that Julia has), or `clang`.
+(a `Cmd` or a path, of the LLVM version that Julia has), or `clang`. With an `opt` as well (a `Cmd`: the program and its pass pipeline, and the options that it is run with), the IR is optimized by it for the CPU of the target first, which Julia's LLVM cannot do for a CPU that it has no code generator for.
 
 The fields can be set (`set_compiler!`, `set_toolchain!`, `set_runtime!`), and the copy constructor makes a changed copy, which leaves the original as it was: `StaticTarget(target; toolchain = CCToolchain("/opt/homebrew/bin/aarch64-unknown-linux-gnu-gcc"))`.
 """
@@ -43,6 +43,7 @@ mutable struct StaticTarget
     codegen::Union{Machine,Nothing} # What Julia's code generation makes the IR for if the target is retargeted (see above), and else `nothing`: the IR is made for `machine`
     toolchain::Union{Toolchain,Nothing} # How the target is linked, else the default of `default_toolchain`
     llc::Union{Cmd,Nothing} # The `llc` that makes the objects of a retargeted target that Julia's LLVM has no code generator for
+    opt::Union{Cmd,Nothing} # The `opt`, with its pass pipeline, that optimizes the IR for the CPU of such a target before `llc` makes the object (Julia's LLVM cannot tell the vectorizer what that CPU has), else `nothing`
     julia_runtime::Bool
     can_throw::Bool
 end
@@ -54,6 +55,7 @@ function StaticTarget(target::Union{Platform,AbstractString}, cpu::AbstractStrin
         toolchain = nothing,
         retarget::Union{Bool,StaticTarget} = false,
         llc = nothing,
+        opt = nothing,
         julia_runtime::Bool = false,
         can_throw::Bool = true,
     )
@@ -61,11 +63,11 @@ function StaticTarget(target::Union{Platform,AbstractString}, cpu::AbstractStrin
     triple = LLVM.normalize(llvm_triple(target isa Platform ? clean_triple(target) : String(target)))
     machine = Machine(triple, cpu, features)
     codegen = retarget isa StaticTarget ? retarget.machine : retarget || !julia_llvm_has(triple) ? host_generic_machine() : nothing
-    return StaticTarget(machine, codegen, as_toolchain(toolchain), as_llc(llc), julia_runtime, can_throw)
+    return StaticTarget(machine, codegen, as_toolchain(toolchain), as_llc(llc), as_llc(opt), julia_runtime, can_throw)
 end
 # A copy with some changes
-StaticTarget(target::StaticTarget; toolchain = target.toolchain, llc = target.llc, julia_runtime::Bool = target.julia_runtime, can_throw::Bool = target.can_throw, codegen::Union{Machine,Nothing} = target.codegen) =
-    StaticTarget(target.machine, codegen, as_toolchain(toolchain), as_llc(llc), julia_runtime, can_throw)
+StaticTarget(target::StaticTarget; toolchain = target.toolchain, llc = target.llc, opt = target.opt, julia_runtime::Bool = target.julia_runtime, can_throw::Bool = target.can_throw, codegen::Union{Machine,Nothing} = target.codegen) =
+    StaticTarget(target.machine, codegen, as_toolchain(toolchain), as_llc(llc), as_llc(opt), julia_runtime, can_throw)
 
 # Ensure llc is either a Cmd or Nothing
 as_llc(::Nothing) = nothing
